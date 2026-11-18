@@ -14,22 +14,30 @@ class SnakeEnv(gymnasium.Env):
     def __init__(self, width: int = 10, height: int = 10):
         self.width = width
         self.height = height
-        self.observation_space = spaces.Box(low=0, high=3, shape=(self.height, self.width), dtype=np.int8)
-        self.action_space = spaces.Discrete(3)  # left, straight, right
+        self.observation_space = spaces.Dict(
+            {
+                "grid": spaces.Box(low=0, high=1, shape=(self.height, self.width, 3), dtype=np.int8),
+                "direction": spaces.Discrete(4) # up, right, down, left
+            }
+        )
+        self.action_space = spaces.Discrete(3) # left, straight, right
 
     def __newApple(self):
         self.apple = self.freeSpaces[self.np_random.integers(0, len(self.freeSpaces))]
         self.freeSpaces.remove(self.apple)
 
     def __generateObservation(self):
-        # 0 -> empty, 1 -> body, 2 -> head, 3 -> apple
-        grid = np.zeros((self.height, self.width), dtype=np.int8)
+        # grid channels: 0 = body, 1 = head, 2 = apple
+        grid = np.zeros((self.height, self.width, 3), dtype=np.int8)
         for (x,y) in self.body:
-            grid[y][x] = 1 # body
-        grid[self.head[1]][self.head[0]] = 2 # head
+            grid[y][x][0] = 1 # body
+        grid[self.head[1]][self.head[0]][0] = 0 # remove head from body
+        grid[self.head[1]][self.head[0]][1] = 1 # head
         if self.apple is not None:
-            grid[self.apple[1]][self.apple[0]] = 3 # apple
-        return grid
+            grid[self.apple[1]][self.apple[0]][2] = 1 # apple
+        # direction: 0 up, 1 right, 2 down, 3 left
+        direction = {(0, -1): 0, (1, 0): 1, (0, 1): 2, (-1, 0): 3}[(int(self.dx), int(self.dy))]
+        return {"grid": grid, "direction": direction}
     
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)

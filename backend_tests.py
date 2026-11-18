@@ -15,15 +15,25 @@ def check(name, condition):
     print(f"{'PASS' if condition else 'FAIL'}  {name}")
 
 
+def obs_equal(a, b):
+    return np.array_equal(a["grid"], b["grid"]) and a["direction"] == b["direction"]
+
+
 # ---------------------------------------------------------------- constructor
 env = SnakeEnv(width=10, height=10)
-check("observation_space is a Box", isinstance(env.observation_space, spaces.Box))
-check("observation shape is (height, width)", env.observation_space.shape == (10, 10))
-check("observation dtype is int8", env.observation_space.dtype == np.dtype(np.int8))
+check("observation_space is a Dict", isinstance(env.observation_space, spaces.Dict))
+check("observation keys are grid and direction", set(env.observation_space.spaces) == {"grid", "direction"})
+check("grid subspace is a Box", isinstance(env.observation_space["grid"], spaces.Box))
+check("grid shape is (height, width, 3)", env.observation_space["grid"].shape == (10, 10, 3))
+check("grid bounds are 0 and 1", env.observation_space["grid"].low.min() == 0 and env.observation_space["grid"].high.max() == 1)
+check("grid dtype is int8", env.observation_space["grid"].dtype == np.dtype(np.int8))
+check("direction subspace is Discrete(4)", isinstance(env.observation_space["direction"], spaces.Discrete) and env.observation_space["direction"].n == 4)
 check("action_space is Discrete(3)", isinstance(env.action_space, spaces.Discrete) and env.action_space.n == 3)
 
 # ---------------------------------------------------------------------- reset
 obs, info = env.reset(seed=42)
+grid = obs["grid"]
+direction = obs["direction"]
 apple_after_reset = env.apple
 check("reset returns obs in observation_space", env.observation_space.contains(obs))
 check("info contains score 0", info == {"score": 0})
@@ -33,12 +43,18 @@ check("initial direction is (0, 1)", (int(env.dx), int(env.dy)) == (0, 1))
 check("freeSpaces has width*height - 3 cells", len(env.freeSpaces) == 10 * 10 - 3)
 check("apple is not on the body", env.apple not in env.body)
 check("apple is not in freeSpaces", env.apple not in env.freeSpaces)
-check("head marker in observation", obs[env.head[1]][env.head[0]] == 2)
-check("tail marker in observation", obs[env.body[1][1]][env.body[1][0]] == 1)
-check("apple marker in observation", obs[env.apple[1]][env.apple[0]] == 3)
-check("exactly one head marker", np.count_nonzero(obs == 2) == 1)
-check("exactly one apple marker", np.count_nonzero(obs == 3) == 1)
-check("body markers match body length", np.count_nonzero(obs == 1) == len(env.body) - 1)
+check("head channel set at head", grid[env.head[1]][env.head[0]][1] == 1)
+check("body channel set at tail", grid[env.body[1][1]][env.body[1][0]][0] == 1)
+check("apple channel set at apple", grid[env.apple[1]][env.apple[0]][2] == 1)
+check("head is not in the body channel", grid[env.head[1]][env.head[0]][0] == 0)
+check("apple cell has no body or head channel", grid[env.apple[1]][env.apple[0]][0] == 0 and grid[env.apple[1]][env.apple[0]][1] == 0)
+check("exactly one head", np.count_nonzero(grid[:, :, 1]) == 1)
+check("exactly one apple", np.count_nonzero(grid[:, :, 2]) == 1)
+check("body channel covers the rest of the body", np.count_nonzero(grid[:, :, 0]) == len(env.body) - 1)
+check("state channels are binary", np.all(np.isin(grid, (0, 1))))
+check("state channels are mutually exclusive", np.all(grid.sum(axis=-1) <= 1))
+check("direction is a Python int", isinstance(direction, int))
+check("initial direction code is down (2)", direction == 2)
 
 # ------------------------------------------------------------ seeded reusability
 a = SnakeEnv(10, 10)
@@ -46,7 +62,7 @@ b = SnakeEnv(10, 10)
 obs_a, _ = a.reset(seed=7)
 obs_b, _ = b.reset(seed=7)
 check("same seed gives same apple", a.apple == b.apple)
-check("same seed gives same observation", np.array_equal(obs_a, obs_b))
+check("same seed gives same observation", obs_equal(obs_a, obs_b))
 
 # ----------------------------------------------------------- straight step (1)
 env = SnakeEnv(10, 10)
@@ -54,9 +70,12 @@ env.reset(seed=42)
 result = env.step(1)
 check("step returns a 5-tuple", isinstance(result, tuple) and len(result) == 5)
 obs, reward, terminated, truncated, info = result
+grid = obs["grid"]
+direction = obs["direction"]
 check("step observation in space", env.observation_space.contains(obs))
 check("straight moves head to (5, 6)", env.head == (5, 6))
 check("straight keeps direction", (int(env.dx), int(env.dy)) == (0, 1))
+check("direction stays down (2)", direction == 2)
 check("normal reward is 1.0", reward == 1.0)
 check("normal step is not terminated", terminated is False)
 check("normal step is not truncated", truncated is False)
@@ -67,22 +86,25 @@ check("freeSpaces size is unchanged", len(env.freeSpaces) == 97)
 check("old tail cell is free again", (5, 4) in env.freeSpaces)
 check("new head cell is occupied", (5, 6) not in env.freeSpaces)
 check("apple did not move", env.apple == apple_after_reset)
-check("observation shows the new head", obs[6][5] == 2)
-check("observation shows the old head as body", obs[5][5] == 1)
+check("head channel at the new head", grid[6][5][1] == 1)
+check("new head is not in the body channel", grid[6][5][0] == 0)
+check("old head is body, not head", grid[5][5][0] == 1 and grid[5][5][1] == 0)
 
 # ------------------------------------------------------------- turn left (0)
 env = SnakeEnv(10, 10)
 env.reset(seed=42)
-env.step(0)
+obs, _, _, _, _ = env.step(0)
 check("left turns from (0, 1) to (1, 0)", (int(env.dx), int(env.dy)) == (1, 0))
 check("left moves head to (6, 5)", env.head == (6, 5))
+check("left direction code is right (1)", obs["direction"] == 1)
 
 # ------------------------------------------------------------ turn right (2)
 env = SnakeEnv(10, 10)
 env.reset(seed=42)
-env.step(2)
+obs, _, _, _, _ = env.step(2)
 check("right turns from (0, 1) to (-1, 0)", (int(env.dx), int(env.dy)) == (-1, 0))
 check("right moves head to (4, 5)", env.head == (4, 5))
+check("right direction code is left (3)", obs["direction"] == 3)
 
 # --------------------------------------------------------------- eating apple
 env = SnakeEnv(10, 10)
@@ -100,7 +122,7 @@ check("head is the eaten cell", env.head == eaten_cell)
 check("a new apple is spawned", env.apple != eaten_cell)
 check("new apple is on a valid cell", env.apple not in env.body and env.apple not in env.freeSpaces)
 check("freeSpaces matches remaining cells", len(env.freeSpaces) == 100 - len(env.body) - 1)
-check("new apple appears in observation", obs[env.apple[1]][env.apple[0]] == 3)
+check("new apple channel is set", obs["grid"][env.apple[1]][env.apple[0]][2] == 1)
 
 # ------------------------------------------------------------------ wall death
 env = SnakeEnv(width=4, height=4)
@@ -111,7 +133,7 @@ obs_after, reward, terminated, truncated, info = env.step(1)  # head -> (2, 4), 
 check("wall terminates the episode", terminated is True)
 check("wall gives reward -10", reward == -10.0)
 check("wall does not truncate", truncated is False)
-check("observation is unchanged on death", np.array_equal(obs_before, obs_after))
+check("observation is unchanged on death", obs_equal(obs_before, obs_after))
 check("head is unchanged on death", env.head == (2, 3))
 
 # ------------------------------------------------------------- self collision
@@ -152,6 +174,8 @@ env.dx, env.dy = 0, -1
 env.apple = apple_cell
 env.freeSpaces = []
 obs, reward, terminated, truncated, info = env.step(1)
+grid = obs["grid"]
+direction = obs["direction"]
 check("full board terminates", terminated is True)
 check("full board does not truncate", truncated is False)
 check("full board gives the win reward", reward == 500.0)
@@ -161,17 +185,20 @@ check("head reached the last cell", env.head == apple_cell)
 check("apple is cleared on a full board", env.apple is None)
 check("freeSpaces stays empty", env.freeSpaces == [])
 check("final observation in space", env.observation_space.contains(obs))
-check("final observation has no empty cells", np.count_nonzero(obs == 0) == 0)
-check("final observation shows the head", obs[apple_cell[1]][apple_cell[0]] == 2)
-check("final observation has one head marker", np.count_nonzero(obs == 2) == 1)
-check("final observation has no apple marker", np.count_nonzero(obs == 3) == 0)
-check("final observation shows 99 body cells", np.count_nonzero(obs == 1) == 99)
+check("final observation has no empty cells", np.all(grid.sum(axis=-1) > 0))
+check("final observation shows the head", grid[apple_cell[1]][apple_cell[0]][1] == 1)
+check("final observation has one head", np.count_nonzero(grid[:, :, 1]) == 1)
+check("final observation has no apple channel", np.count_nonzero(grid[:, :, 2]) == 0)
+check("final observation shows 99 body cells", np.count_nonzero(grid[:, :, 0]) == 99)
+check("final channels are mutually exclusive", np.all(grid.sum(axis=-1) <= 1))
+check("direction is up (0)", direction == 0)
 
 # --------------------------------------------- reset after a full-board win
 obs, info = env.reset(seed=1)
 check("reset restores an apple after win", env.apple is not None)
 check("restored apple is on a valid cell", env.apple not in env.body and env.apple not in env.freeSpaces)
-check("reset restores the apple marker", obs[env.apple[1]][env.apple[0]] == 3)
+check("reset restores the apple channel", obs["grid"][env.apple[1]][env.apple[0]][2] == 1)
+check("reset restores the down direction code (2)", obs["direction"] == 2)
 check("reset restores the score", info == {"score": 0})
 check("reset restores the body length", len(env.body) == 2)
 check("reset observation in space", env.observation_space.contains(obs))
