@@ -16,7 +16,17 @@ def check(name, condition):
 
 
 def obs_equal(a, b):
-    return np.array_equal(a["grid"], b["grid"]) and a["direction"] == b["direction"]
+    return np.array_equal(a["grid"], b["grid"]) and np.array_equal(a["direction"], b["direction"])
+
+
+def one_hot_at(vector, index):
+    return (
+        isinstance(vector, np.ndarray)
+        and vector.shape == (4,)
+        and np.all(np.isin(vector, (0, 1)))
+        and np.sum(vector) == 1
+        and vector[index] == 1
+    )
 
 
 # ---------------------------------------------------------------- constructor
@@ -27,7 +37,9 @@ check("grid subspace is a Box", isinstance(env.observation_space["grid"], spaces
 check("grid shape is (height, width, 3)", env.observation_space["grid"].shape == (10, 10, 3))
 check("grid bounds are 0 and 1", env.observation_space["grid"].low.min() == 0 and env.observation_space["grid"].high.max() == 1)
 check("grid dtype is int8", env.observation_space["grid"].dtype == np.dtype(np.int8))
-check("direction subspace is Discrete(4)", isinstance(env.observation_space["direction"], spaces.Discrete) and env.observation_space["direction"].n == 4)
+check("direction subspace is Box(4)", isinstance(env.observation_space["direction"], spaces.Box) and env.observation_space["direction"].shape == (4,))
+check("direction bounds are 0 and 1", env.observation_space["direction"].low.min() == 0 and env.observation_space["direction"].high.max() == 1)
+check("direction dtype is int8", env.observation_space["direction"].dtype == np.dtype(np.int8))
 check("action_space is Discrete(3)", isinstance(env.action_space, spaces.Discrete) and env.action_space.n == 3)
 
 # ---------------------------------------------------------------------- reset
@@ -53,8 +65,7 @@ check("exactly one apple", np.count_nonzero(grid[:, :, 2]) == 1)
 check("body channel covers the rest of the body", np.count_nonzero(grid[:, :, 0]) == len(env.body) - 1)
 check("state channels are binary", np.all(np.isin(grid, (0, 1))))
 check("state channels are mutually exclusive", np.all(grid.sum(axis=-1) <= 1))
-check("direction is a Python int", isinstance(direction, int))
-check("initial direction code is down (2)", direction == 2)
+check("initial direction is one-hot down (index 2)", one_hot_at(direction, 2))
 
 # ------------------------------------------------------------ seeded reusability
 a = SnakeEnv(10, 10)
@@ -75,7 +86,7 @@ direction = obs["direction"]
 check("step observation in space", env.observation_space.contains(obs))
 check("straight moves head to (5, 6)", env.head == (5, 6))
 check("straight keeps direction", (int(env.dx), int(env.dy)) == (0, 1))
-check("direction stays down (2)", direction == 2)
+check("direction stays one-hot down (index 2)", one_hot_at(direction, 2))
 check("normal reward is 1.0", reward == 1.0)
 check("normal step is not terminated", terminated is False)
 check("normal step is not truncated", truncated is False)
@@ -96,7 +107,7 @@ env.reset(seed=42)
 obs, _, _, _, _ = env.step(0)
 check("left turns from (0, 1) to (1, 0)", (int(env.dx), int(env.dy)) == (1, 0))
 check("left moves head to (6, 5)", env.head == (6, 5))
-check("left direction code is right (1)", obs["direction"] == 1)
+check("left direction is one-hot right (index 1)", one_hot_at(obs["direction"], 1))
 
 # ------------------------------------------------------------ turn right (2)
 env = SnakeEnv(10, 10)
@@ -104,7 +115,7 @@ env.reset(seed=42)
 obs, _, _, _, _ = env.step(2)
 check("right turns from (0, 1) to (-1, 0)", (int(env.dx), int(env.dy)) == (-1, 0))
 check("right moves head to (4, 5)", env.head == (4, 5))
-check("right direction code is left (3)", obs["direction"] == 3)
+check("right direction is one-hot left (index 3)", one_hot_at(obs["direction"], 3))
 
 # --------------------------------------------------------------- eating apple
 env = SnakeEnv(10, 10)
@@ -191,14 +202,14 @@ check("final observation has one head", np.count_nonzero(grid[:, :, 1]) == 1)
 check("final observation has no apple channel", np.count_nonzero(grid[:, :, 2]) == 0)
 check("final observation shows 99 body cells", np.count_nonzero(grid[:, :, 0]) == 99)
 check("final channels are mutually exclusive", np.all(grid.sum(axis=-1) <= 1))
-check("direction is up (0)", direction == 0)
+check("direction is one-hot up (index 0)", one_hot_at(direction, 0))
 
 # --------------------------------------------- reset after a full-board win
 obs, info = env.reset(seed=1)
 check("reset restores an apple after win", env.apple is not None)
 check("restored apple is on a valid cell", env.apple not in env.body and env.apple not in env.freeSpaces)
 check("reset restores the apple channel", obs["grid"][env.apple[1]][env.apple[0]][2] == 1)
-check("reset restores the down direction code (2)", obs["direction"] == 2)
+check("reset restores one-hot down (index 2)", one_hot_at(obs["direction"], 2))
 check("reset restores the score", info == {"score": 0})
 check("reset restores the body length", len(env.body) == 2)
 check("reset observation in space", env.observation_space.contains(obs))

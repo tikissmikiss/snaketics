@@ -17,7 +17,7 @@ class SnakeEnv(gymnasium.Env):
         self.observation_space = spaces.Dict(
             {
                 "grid": spaces.Box(low=0, high=1, shape=(self.height, self.width, 3), dtype=np.int8),
-                "direction": spaces.Discrete(4) # up, right, down, left
+                "direction": spaces.Box(low=0, high=1, shape=(4,), dtype=np.int8) # up, right, down, left
             }
         )
         self.action_space = spaces.Discrete(3) # left, straight, right
@@ -36,7 +36,8 @@ class SnakeEnv(gymnasium.Env):
         if self.apple is not None:
             grid[self.apple[1]][self.apple[0]][2] = 1 # apple
         # direction: 0 up, 1 right, 2 down, 3 left
-        direction = {(0, -1): 0, (1, 0): 1, (0, 1): 2, (-1, 0): 3}[(int(self.dx), int(self.dy))]
+        direction = np.zeros(4, dtype=np.int8)
+        direction[{(0, -1): 0, (1, 0): 1, (0, 1): 2, (-1, 0): 3}[(int(self.dx), int(self.dy))]] = 1
         return {"grid": grid, "direction": direction}
     
     def reset(self, *, seed=None, options=None):
