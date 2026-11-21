@@ -11,8 +11,8 @@ from snaketics.evaluator.evaluator import (
     evaluate,
 )
 
-# Arquitectura nominal del tablero 10x10: 304 -> 8 ReLU -> 3 lineal
-NOMINAL_ARCHITECTURE = "n" * 304 + "R" + "n" * 8 + "L" + "n" * 3
+# Arquitectura nominal: una capa oculta de 8 ReLU (red 304 -> 8 -> 3)
+NOMINAL_ARCHITECTURE = "R" + "n" * 8
 
 
 # =============================================================================
@@ -27,11 +27,11 @@ NOMINAL_ARCHITECTURE = "n" * 304 + "R" + "n" * 8 + "L" + "n" * 3
     [
         (NOMINAL_ARCHITECTURE, [(304, 8, "R"), (8, 3, "L")]),
         # Capa oculta mínima (una neurona)
-        ("nnRnLnn", [(2, 1, "R"), (1, 2, "L")]),
+        ("Rn", [(304, 1, "R"), (1, 3, "L")]),
         # Varias capas ocultas con activaciones distintas
         (
-            "nnTnnnMnLnnn",
-            [(2, 3, "T"), (3, 1, "M"), (1, 3, "L")],
+            "TnnnMn",
+            [(304, 3, "T"), (3, 1, "M"), (1, 3, "L")],
         ),
     ],
 )
@@ -41,19 +41,25 @@ def test_decode_valid_architecture(architecture, expected):
 
 @pytest.mark.parametrize("activation", list(HIDDEN_ACTIVATIONS))
 def test_decode_accepts_every_hidden_activation(activation):
-    architecture = "nnn" + activation + "nn" + "L" + "nnn"
-    assert _decode_architecture(architecture) == [(3, 2, activation), (2, 3, "L")]
+    architecture = activation + "nn"
+    assert _decode_architecture(architecture) == [(304, 2, activation), (2, 3, "L")]
+
+
+def test_decode_adds_fixed_input_and_output_layers():
+    connections = _decode_architecture("SnnnXnnGnnnnn")
+    assert connections[0][0] == INPUT_SIZE
+    assert connections[-1][1] == OUTPUT_SIZE
 
 
 def test_decode_connections_are_chained():
     # La salida de cada conexión debe ser la entrada de la siguiente
-    connections = _decode_architecture("nnnnSnnnXnnGnnnnnLnnn")
+    connections = _decode_architecture("SnnnXnnGnnnnn")
     for current, following in zip(connections, connections[1:]):
         assert current[1] == following[0]
 
 
 def test_decode_last_activation_is_linear():
-    connections = _decode_architecture("nnnnEnnWnLnnn")
+    connections = _decode_architecture("EnnWn")
     assert connections[-1][2] == "L"
 
 
@@ -63,21 +69,21 @@ def test_decode_last_activation_is_linear():
     "architecture",
     [
         pytest.param("", id="empty"),
-        pytest.param("nnnLnn", id="no-hidden-layer"),
-        pytest.param("nnRnn", id="no-output-activation"),
-        pytest.param("nnRnnRnn", id="hidden-activation-at-output"),
-        pytest.param("nnRnLnnLnn", id="two-output-activations"),
-        pytest.param("nnLnRnn", id="output-activation-before-hidden"),
-        pytest.param("nnRRnLnn", id="empty-hidden-layer"),
-        pytest.param("RnnLnn", id="missing-input-layer"),
-        pytest.param("nnRnnL", id="missing-output-layer"),
-        pytest.param("nnDnLnn", id="removed-softmax-symbol"),
-        pytest.param("nnZnLnn", id="unknown-symbol"),
-        pytest.param("NNRNLNN", id="uppercase-neurons"),
-        pytest.param("nnrnLnn", id="lowercase-activation"),
-        pytest.param("nnRnLnn ", id="trailing-space"),
-        pytest.param(" nnRnLnn", id="leading-space"),
-        pytest.param("nnRnLnn\n", id="trailing-newline"),
+        pytest.param("nnn", id="no-activation"),
+        pytest.param("R", id="empty-hidden-layer"),
+        pytest.param("RRnn", id="consecutive-activations"),
+        pytest.param("RnnT", id="trailing-activation"),
+        pytest.param("nRnn", id="leading-neurons"),
+        pytest.param("RnnLnnn", id="output-layer-included"),
+        pytest.param("LnnRnn", id="output-activation-in-hidden"),
+        pytest.param("n" * 304 + "R" + "n" * 8 + "L" + "n" * 3, id="old-full-format"),
+        pytest.param("Dnn", id="removed-softmax-symbol"),
+        pytest.param("Znn", id="unknown-symbol"),
+        pytest.param("RNN", id="uppercase-neurons"),
+        pytest.param("rnn", id="lowercase-activation"),
+        pytest.param("Rnn ", id="trailing-space"),
+        pytest.param(" Rnn", id="leading-space"),
+        pytest.param("Rnn\n", id="trailing-newline"),
     ],
 )
 def test_decode_invalid_architecture_raises(architecture):
@@ -119,7 +125,7 @@ def test_build_network_parameter_count(connections, expected_count):
 
 def test_build_network_parameter_count_matches_pytorch():
     # El número devuelto debe coincidir con los parámetros reales de la red
-    network, parameter_count = _build_network(_decode_architecture("nnnnSnnnXnnGnnnnnLnnn"))
+    network, parameter_count = _build_network(_decode_architecture("SnnnXnnGnnnnn"))
     assert parameter_count == sum(parameter.numel() for parameter in network.parameters())
 
 
@@ -158,23 +164,11 @@ def test_build_network_one_activation_per_hidden_layer():
 
 def test_evaluate_rejects_invalid_architecture():
     with pytest.raises(ValueError, match="Arquitectura no válida"):
-        evaluate("nnnLnn", [])
+        evaluate("nnn", [])
 
 
-def test_evaluate_rejects_wrong_input_size():
-    architecture = "n" * (INPUT_SIZE - 1) + "R" + "n" * 8 + "L" + "n" * OUTPUT_SIZE
-    with pytest.raises(ValueError, match="capa de entrada"):
-        evaluate(architecture, [])
-
-
-def test_evaluate_rejects_wrong_output_size():
-    architecture = "n" * INPUT_SIZE + "R" + "n" * 8 + "L" + "n" * (OUTPUT_SIZE + 1)
-    with pytest.raises(ValueError, match="capa de salida"):
-        evaluate(architecture, [])
-
-
-def test_evaluate_accepts_nominal_dimensions():
-    # Con dimensiones correctas no hay ValueError.
+def test_evaluate_accepts_valid_architecture():
+    # Con una arquitectura válida no hay ValueError.
     # Provisional: evaluate aún no juega y lanza NotImplementedError;
     # hay que actualizar este test cuando se implemente.
     with pytest.raises(NotImplementedError):

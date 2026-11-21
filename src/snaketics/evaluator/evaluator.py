@@ -27,11 +27,10 @@ HIDDEN_ACTIVATIONS = "".join(ACTIVATION_MODULES)
 # Activación de la capa de salida (lineal: no añade ningún módulo)
 OUTPUT_ACTIVATION = "L"
 
-# Arquitectura válida: capa de entrada, una o más capas ocultas
-# (activación oculta + neuronas) y capa de salida lineal.
-ARCHITECTURE_PATTERN = re.compile(
-    rf"n+(?:[{HIDDEN_ACTIVATIONS}]n+)+{OUTPUT_ACTIVATION}n+"
-)
+# Arquitectura válida: una o más capas ocultas, cada una formada por su
+# activación seguida de sus neuronas. La entrada y la salida son fijas
+# y no forman parte de la cadena.
+ARCHITECTURE_PATTERN = re.compile(rf"(?:[{HIDDEN_ACTIVATIONS}]n+)+")
 
 
 def evaluate(architecture: str, weights: Sequence[float]) -> float:
@@ -39,31 +38,17 @@ def evaluate(architecture: str, weights: Sequence[float]) -> float:
     y la evalúa jugando a Snake.
 
     Args:
-        architecture: cadena que codifica la estructura de la red
-            (neuronas 'n' y símbolos de activación).
+        architecture: cadena que codifica las capas ocultas de la red
+            (símbolos de activación y neuronas 'n').
         weights: pesos y sesgos de la red concatenados.
 
     Returns:
         Fitness obtenido jugando.
 
     Raises:
-        ValueError: si la arquitectura no es válida o sus capas de entrada
-            y salida no coinciden con el tablero de 10x10.
+        ValueError: si la arquitectura no es válida.
     """
     connections = _decode_architecture(architecture)
-
-    # El tablero es fijo, así que la entrada y la salida también
-    input_size = connections[0][0]
-    output_size = connections[-1][1]
-    if input_size != INPUT_SIZE:
-        raise ValueError(
-            f"La capa de entrada debe tener {INPUT_SIZE} neuronas, tiene {input_size}"
-        )
-    if output_size != OUTPUT_SIZE:
-        raise ValueError(
-            f"La capa de salida debe tener {OUTPUT_SIZE} neuronas, tiene {output_size}"
-        )
-
     network, parameter_count = _build_network(connections)
 
     raise NotImplementedError
@@ -72,14 +57,16 @@ def evaluate(architecture: str, weights: Sequence[float]) -> float:
 def _decode_architecture(architecture: str) -> list[tuple[int, int, str]]:
     """Decodifica la cadena de arquitectura en las conexiones densas de la red.
 
-    Cada secuencia contigua de 'n' es una capa; cada símbolo de activación
-    separa dos capas y es la activación de la capa siguiente.
+    La cadena solo describe las capas ocultas: cada capa es un símbolo de
+    activación seguido de una 'n' por neurona. La capa de entrada
+    (INPUT_SIZE neuronas) y la de salida (OUTPUT_SIZE neuronas, lineal)
+    son fijas por el tablero de 10x10 y se añaden aquí.
 
     Ejemplo:
-        'n'*304 + 'R' + 'n'*8 + 'L' + 'n'*3  ->  [(304, 8, 'R'), (8, 3, 'L')]
+        'R' + 'n'*8  ->  [(304, 8, 'R'), (8, 3, 'L')]
 
     Args:
-        architecture: cadena que codifica la estructura de la red.
+        architecture: cadena que codifica las capas ocultas de la red.
 
     Returns:
         Lista de tuplas (neuronas de entrada, neuronas de salida, activación),
@@ -92,10 +79,14 @@ def _decode_architecture(architecture: str) -> list[tuple[int, int, str]]:
     if not ARCHITECTURE_PATTERN.fullmatch(architecture):
         raise ValueError(f"Arquitectura no válida: {architecture!r}")
 
-    # Tamaño de cada capa: longitud de cada bloque contiguo de 'n'
-    layer_sizes = [len(block) for block in re.findall(r"n+", architecture)]
-    # Símbolos de activación, en orden de aparición
-    activations = re.findall(r"[^n]", architecture)
+    # Tamaño de cada capa oculta: longitud de cada bloque contiguo de 'n'
+    hidden_sizes = [len(block) for block in re.findall(r"n+", architecture)]
+    # Activación de cada capa oculta, en orden de aparición
+    hidden_activations = re.findall(r"[^n]", architecture)
+
+    # Se añaden la capa de entrada y la de salida, que son fijas
+    layer_sizes = [INPUT_SIZE] + hidden_sizes + [OUTPUT_SIZE]
+    activations = hidden_activations + [OUTPUT_ACTIVATION]
 
     # Cada conexión une una capa con la siguiente y usa la activación
     # que las separa
