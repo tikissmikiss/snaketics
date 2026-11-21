@@ -4,7 +4,7 @@ import numpy as np
 from gymnasium import spaces
 from gymnasium.utils.env_checker import check_env
 
-from snaketics.backend import SnakeEnv
+from snaketics.game import SnakeEnv
 
 results = []
 
