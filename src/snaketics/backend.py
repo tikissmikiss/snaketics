@@ -54,6 +54,8 @@ class SnakeEnv(gymnasium.Env):
                     self.freeSpaces.append((i,j))
         self.__newApple()
         self.score = 0
+        self.stepCount = 0
+        self.stepFromApple = 0
         return self.__generateObservation(), {"score": self.score}
 
 
@@ -66,32 +68,31 @@ class SnakeEnv(gymnasium.Env):
 
         head = (self.body[0][0] + self.dx, self.body[0][1] + self.dy)
         if head[0] < 0 or head[0] >= self.width or head[1] < 0 or head[1] >= self.height or head in self.body:
-            return self.__generateObservation(), -10.0, True, False, {"score": self.score}
+            return self.__generateObservation(), self.score, True, False, {"score": self.score}
+
+        self.stepCount += 1
+        self.stepFromApple += 1
 
         self.head = head
         self.body.appendleft(self.head)
         if self.body[0] == self.apple:
-            self.score += 50
+            self.score += 1000 # Comer una manzana
+            self.stepFromApple = 0
             if not self.freeSpaces:
                 self.apple = None
-                return self.__generateObservation(), 500.0, True, False, {"score": self.score}
+                self.score += 10000 # Ganar la partida (no hay huecos libres)
+                return self.__generateObservation(), self.score, True, False, {"score": self.score}
             self.__newApple()
-            return self.__generateObservation(), 50.0, False, False, {"score": self.score}
+            return self.__generateObservation(), self.score, False, False, {"score": self.score}
 
-        self.score += 1
+        if (self.stepCount >= 5000): # Tras 5000 pasos termina la partida
+            return self.__generateObservation(), self.score, True, False, {"score": self.score}
+
+        if (self.stepFromApple >= self.width*self.height): # Tras nº casillas del tablero sin comer manzana termina la partida
+            return self.__generateObservation(), self.score, True, False, {"score": self.score}
+
+  
+        self.score += 1 # Movimiento sin estrellarse
         self.freeSpaces.append(self.body.pop())
         self.freeSpaces.remove(self.head)
-        return self.__generateObservation(), 1.0, False, False, {"score": self.score}
-
-        
-
-
-    
-
-
-
-
-
-
-
-
+        return self.__generateObservation(), self.score, False, False, {"score": self.score}
