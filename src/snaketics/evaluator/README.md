@@ -157,8 +157,8 @@ Hay que tener en cuenta:
    proceso y se reutiliza en las siguientes, así que el arranque de los
    procesos (cargar Python y PyTorch) solo se paga una vez. Ese arranque
    no es despreciable: en un equipo Windows con 16 CPUs lógicas tarda
-   entre 5 y 10 s, así que la primera generación tarda bastante más que
-   las demás.
+   unos 5 s con 8 procesos y unos 14 s con 16, así que la primera
+   generación tarda bastante más que las demás.
 3. **Conviene usar siempre el mismo `workers`.** Si una llamada pide un
    número de procesos distinto del pool actual, el pool se cierra y se
    crea otro, y se vuelve a pagar el arranque.
@@ -194,9 +194,23 @@ Con 200 individuos, 5 partidas y 8 procesos:
 | Pesos aleatorios (partidas cortas) | < 1 s | ~3 s |
 | Avanzada (30 % de partidas de 1000–5000 pasos) | ~10 s | ~30 s |
 
+Medido con `evaluate_population` y pesos aleatorios N(0, 1), con el pool
+ya arrancado (equipo Windows con 16 CPUs lógicas):
+
+| Red (individuos) | 1 proceso | 8 procesos | 16 procesos |
+|---|---:|---:|---:|
+| 304 → 8 → 3 (500) | 2,3 s | 0,5 s | 0,6 s |
+| 304 → 3×256 → 3 (1000) | 38,6 s | 20,1 s | 17,7 s |
+| 304 → 8×256 → 3 (1000) | 94,2 s | 47,0 s | 44,3 s |
+
+Las redes grandes se aceleran menos (unas 2 veces) porque sus pesos se
+envían a los procesos una vez por partida: con 1000 individuos de 3×256
+son unos 4 GB por generación. Por la misma razón, pasar de 8 a 16
+procesos apenas mejora.
+
 El tiempo de evaluación **crece a medida que la población mejora**, porque
 las partidas duran más. Crece también en proporción al tamaño de la
-población.
+población y de la red.
 
 ## Dispositivo (CPU / GPU)
 
