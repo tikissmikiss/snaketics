@@ -7,6 +7,8 @@ import torch
 from torch import nn
 from torch.func import functional_call
 
+from snaketics.game import SnakeEnv
+
 # Dispositivo donde se ejecutan las redes. Por defecto CPU; para usar la
 # GPU basta con cambiarlo a torch.device("cuda").
 DEVICE = torch.device("cpu")
@@ -16,6 +18,15 @@ DEVICE = torch.device("cpu")
 INPUT_SIZE = 10 * 10 * 3 + 4
 # salida = 3 acciones (izquierda, recto, derecha)
 OUTPUT_SIZE = 3
+
+# Acciones de SnakeEnv, relativas a la orientación de la cabeza
+ACTION_LEFT = 0
+ACTION_STRAIGHT = 1
+ACTION_RIGHT = 2
+
+# Partidas que juega cada individuo si no se indica otra cantidad.
+# Su fitness es la media de las puntuaciones de esas partidas.
+DEFAULT_GAMES = 5
 
 # Activaciones permitidas en las capas ocultas, con su módulo de PyTorch.
 # ELU y LeakyReLU usan los parámetros por defecto de PyTorch.
@@ -39,18 +50,31 @@ OUTPUT_ACTIVATION = "L"
 ARCHITECTURE_PATTERN = re.compile(rf"(?:[{HIDDEN_ACTIVATIONS}]n+)+")
 
 
-def evaluate_population(architecture: str, population: np.ndarray) -> np.ndarray:
+def evaluate_population(
+    architecture: str,
+    population: np.ndarray,
+    games: int = DEFAULT_GAMES,
+    seed: int | None = None,
+) -> np.ndarray:
     """Evalúa jugando a Snake todos los individuos de una población.
 
     Todos los individuos comparten la arquitectura y solo se diferencian
     en sus pesos. La población se reparte en trozos y cada trozo se
     evalúa en lote (ver `_evaluate_batch`).
 
+    Cada individuo juega `games` partidas y su fitness es la media de sus
+    puntuaciones. Todos los individuos juegan las mismas partidas (mismas
+    semillas), para que la comparación entre ellos sea justa.
+
     Args:
         architecture: cadena que codifica las capas ocultas de la red
             (símbolos de activación y neuronas 'n').
         population: matriz de forma (individuos, parámetros); cada fila
             son los pesos y sesgos concatenados de un individuo.
+        games: partidas que juega cada individuo.
+        seed: semilla de la evaluación. Con la misma semilla, la misma
+            población obtiene siempre el mismo fitness. Si es None, se
+            generan partidas nuevas en cada llamada.
 
     Returns:
         Vector con el fitness de cada individuo, en el mismo orden que
@@ -58,9 +82,12 @@ def evaluate_population(architecture: str, population: np.ndarray) -> np.ndarray
 
     Raises:
         ValueError: si la arquitectura no es válida, si `population` no es
-            una matriz o si su número de columnas no coincide con el número
-            de parámetros de la red.
+            una matriz, si su número de columnas no coincide con el número
+            de parámetros de la red o si `games` es menor que 1.
     """
+    if games < 1:
+        raise ValueError(f"Cada individuo debe jugar al menos una partida, games={games}")
+
     connections = _decode_architecture(architecture)
     _, parameter_count = _build_network(connections)
 
@@ -80,14 +107,18 @@ def evaluate_population(architecture: str, population: np.ndarray) -> np.ndarray
     if population.shape[0] == 0:
         return np.empty(0)
 
+    # Una semilla por partida, comunes a todos los individuos
+    game_seeds = np.random.default_rng(seed).integers(0, 2**31, size=games).tolist()
+
     # Provisional: toda la población en un único lote.
     # El reparto entre procesos se añadirá más adelante.
-    return _evaluate_batch(connections, population)
+    return _evaluate_batch(connections, population, game_seeds)
 
 
 def _evaluate_batch(
     connections: list[tuple[int, int, str]],
     weights: np.ndarray,
+    game_seeds: list[int],
 ) -> np.ndarray:
     """Evalúa en lote un subconjunto de la población jugando a Snake.
 
@@ -99,14 +130,19 @@ def _evaluate_batch(
             `_decode_architecture`.
         weights: matriz de forma (individuos, parámetros) con los pesos
             de los individuos del subconjunto.
+        game_seeds: semilla de cada partida; todos los individuos juegan
+            las mismas partidas.
 
     Returns:
-        Vector con el fitness de cada individuo del subconjunto.
+        Vector con el fitness de cada individuo del subconjunto: la media
+        de las puntuaciones de sus partidas.
     """
     network, _ = _build_network(connections)
     parameters = _weights_to_parameters(network, weights)
 
-    raise NotImplementedError
+    # Matriz (individuos, partidas) con la puntuación de cada partida
+    scores = np.stack([_play_game(network, parameters, seed) for seed in game_seeds], axis=1)
+    return scores.mean(axis=1)
 
 
 def _decode_architecture(architecture: str) -> list[tuple[int, int, str]]:
@@ -240,3 +276,109 @@ def _run_networks(
 
     # vmap recorre a la vez el primer eje de los pesos y de las observaciones
     return torch.vmap(forward_one)(parameters, observations)
+
+
+def _flatten_observation(observation: dict[str, np.ndarray]) -> np.ndarray:
+    """Convierte una observación de SnakeEnv en el vector de entrada de la red.
+
+    Se concatenan el tablero aplanado por filas (alto x ancho x canales)
+    y los 4 bits de dirección: 10 x 10 x 3 + 4 = INPUT_SIZE valores.
+
+    Args:
+        observation: diccionario con 'grid' y 'direction', tal como lo
+            devuelven `SnakeEnv.reset` y `SnakeEnv.step`.
+
+    Returns:
+        Vector float32 de INPUT_SIZE valores.
+    """
+    return np.concatenate([observation["grid"].ravel(), observation["direction"]]).astype(np.float32)
+
+
+def _choose_actions(scores: torch.Tensor, coin: bool) -> np.ndarray:
+    """Elige la acción de cada individuo a partir de las salidas de su red.
+
+    Se elige la acción con la puntuación más alta. En caso de empate:
+      - si recto está entre las empatadas, se elige recto;
+      - si solo empatan izquierda y derecha, decide `coin`.
+
+    Args:
+        scores: tensor de forma (individuos, 3) con las puntuaciones de
+            izquierda, recto y derecha.
+        coin: resultado del sorteo al 50 % para este paso. True elige
+            izquierda y False derecha; solo se usa si empatan ambas.
+
+    Returns:
+        Vector de enteros con la acción de cada individuo.
+    """
+    scores = scores.cpu().numpy()
+    is_max = scores == scores.max(axis=1, keepdims=True)
+
+    # Máximo único: la primera posición con el valor máximo
+    actions = scores.argmax(axis=1)
+    # Recto gana cualquier empate en el que participe
+    actions[is_max[:, ACTION_STRAIGHT]] = ACTION_STRAIGHT
+    # Empate solo entre izquierda y derecha: lo decide el sorteo
+    left_right_tie = is_max[:, ACTION_LEFT] & is_max[:, ACTION_RIGHT] & ~is_max[:, ACTION_STRAIGHT]
+    actions[left_right_tie] = ACTION_LEFT if coin else ACTION_RIGHT
+    return actions
+
+
+def _play_game(
+    network: nn.Sequential,
+    parameters: dict[str, torch.Tensor],
+    game_seed: int,
+) -> np.ndarray:
+    """Juega una partida con cada individuo del lote, todas a la vez.
+
+    Todas las partidas usan la misma semilla, así que todos los individuos
+    empiezan en el mismo escenario. En cada paso se llama a la red una sola
+    vez para todos los individuos cuya partida sigue en juego.
+
+    El resultado de cada individuo depende solo de sus pesos y de
+    `game_seed`, no de qué otros individuos haya en el lote. Por eso no
+    cambia según cómo se reparta la población entre procesos.
+
+    Args:
+        network: red construida por `_build_network`.
+        parameters: pesos apilados por individuo, tal como los devuelve
+            `_weights_to_parameters`.
+        game_seed: semilla de la partida.
+
+    Returns:
+        Vector con la puntuación final de la partida de cada individuo.
+    """
+    individual_count = next(iter(parameters.values())).shape[0]
+    games = [SnakeEnv() for _ in range(individual_count)]
+    observations = np.stack([_flatten_observation(game.reset(seed=game_seed)[0]) for game in games])
+    scores = np.zeros(individual_count)
+
+    # Sorteos para los empates entre izquierda y derecha: uno por paso,
+    # compartido por todo el lote. Se usa una secuencia distinta de la
+    # del juego para que no estén correlacionadas.
+    tie_rng = np.random.default_rng([game_seed, 1])
+
+    # Índices de los individuos cuya partida sigue en juego
+    active = np.arange(individual_count)
+    active_parameters = parameters
+
+    with torch.inference_mode():
+        while active.size > 0:
+            inputs = torch.as_tensor(observations[active], device=DEVICE)
+            outputs = _run_networks(network, active_parameters, inputs)
+            actions = _choose_actions(outputs, coin=tie_rng.random() < 0.5)
+
+            still_active = []
+            for individual, action in zip(active, actions):
+                observation, _, terminated, truncated, info = games[individual].step(int(action))
+                scores[individual] = info["score"]
+                if not (terminated or truncated):
+                    observations[individual] = _flatten_observation(observation)
+                    still_active.append(individual)
+
+            # Los pesos solo se vuelven a seleccionar si ha terminado alguna partida
+            if len(still_active) < active.size:
+                active = np.array(still_active, dtype=np.int64)
+                index = torch.as_tensor(active, device=DEVICE)
+                active_parameters = {name: tensor[index] for name, tensor in parameters.items()}
+
+    return scores

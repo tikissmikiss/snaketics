@@ -4,14 +4,23 @@ import torch
 from torch import nn
 
 import snaketics.evaluator as evaluator_package
+from snaketics.game import SnakeEnv
 from snaketics.evaluator.evaluator import (
+    ACTION_LEFT,
+    ACTION_RIGHT,
+    ACTION_STRAIGHT,
     ACTIVATION_MODULES,
+    DEFAULT_GAMES,
     HIDDEN_ACTIVATIONS,
     INPUT_SIZE,
     OUTPUT_SIZE,
     DEVICE,
     _build_network,
+    _choose_actions,
     _decode_architecture,
+    _evaluate_batch,
+    _flatten_observation,
+    _play_game,
     _run_networks,
     _weights_to_parameters,
     evaluate_population,
@@ -181,12 +190,11 @@ def test_evaluate_population_rejects_invalid_architecture():
         evaluate_population("nnn", NOMINAL_POPULATION)
 
 
-def test_evaluate_population_accepts_valid_architecture():
-    # Con una arquitectura y una población válidas no hay ValueError.
-    # Provisional: aún no se juega y se lanza NotImplementedError;
-    # hay que actualizar este test cuando se implemente.
-    with pytest.raises(NotImplementedError):
-        evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION)
+def test_evaluate_population_returns_one_fitness_per_individual():
+    fitness = evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION, seed=0)
+    assert isinstance(fitness, np.ndarray)
+    assert fitness.shape == (len(NOMINAL_POPULATION),)
+    assert np.all(fitness >= 0)
 
 
 # =============================================================================
@@ -341,3 +349,171 @@ def test_run_networks_single_individual():
     network, weights, observations = make_batch(NOMINAL_ARCHITECTURE, 1)
     output = _run_networks(network, _weights_to_parameters(network, weights), observations)
     assert output.shape == (1, OUTPUT_SIZE)
+
+
+# =============================================================================
+# _flatten_observation
+# =============================================================================
+
+def test_flatten_observation_shape_and_type():
+    observation, _ = SnakeEnv().reset(seed=0)
+    flat = _flatten_observation(observation)
+    assert flat.shape == (INPUT_SIZE,)
+    assert flat.dtype == np.float32
+
+
+def test_flatten_observation_order():
+    # Primero el tablero aplanado por filas y después la dirección
+    observation, _ = SnakeEnv().reset(seed=0)
+    flat = _flatten_observation(observation)
+    np.testing.assert_array_equal(flat[:300], observation["grid"].ravel())
+    np.testing.assert_array_equal(flat[300:], observation["direction"])
+
+
+# =============================================================================
+# _choose_actions
+# =============================================================================
+
+@pytest.mark.parametrize(
+    "scores, coin, expected",
+    [
+        pytest.param([3.0, 1.0, 2.0], True, ACTION_LEFT, id="unique-left"),
+        pytest.param([1.0, 3.0, 2.0], True, ACTION_STRAIGHT, id="unique-straight"),
+        pytest.param([1.0, 2.0, 3.0], True, ACTION_RIGHT, id="unique-right"),
+        pytest.param([2.0, 2.0, 1.0], False, ACTION_STRAIGHT, id="tie-left-straight"),
+        pytest.param([1.0, 2.0, 2.0], True, ACTION_STRAIGHT, id="tie-straight-right"),
+        pytest.param([2.0, 2.0, 2.0], True, ACTION_STRAIGHT, id="tie-all"),
+        pytest.param([2.0, 1.0, 2.0], True, ACTION_LEFT, id="tie-left-right-coin-true"),
+        pytest.param([2.0, 1.0, 2.0], False, ACTION_RIGHT, id="tie-left-right-coin-false"),
+    ],
+)
+def test_choose_actions(scores, coin, expected):
+    actions = _choose_actions(torch.tensor([scores]), coin)
+    assert actions.tolist() == [expected]
+
+
+def test_choose_actions_each_individual_independently():
+    scores = torch.tensor([[3.0, 1.0, 2.0], [1.0, 1.0, 1.0], [2.0, 0.0, 2.0]])
+    assert _choose_actions(scores, coin=False).tolist() == [ACTION_LEFT, ACTION_STRAIGHT, ACTION_RIGHT]
+
+
+# =============================================================================
+# _play_game
+# =============================================================================
+
+def make_population(architecture, individuals, seed=0):
+    """Red y pesos aleatorios Normal(0, 1), como la población inicial."""
+    network, count = _build_network(_decode_architecture(architecture))
+    weights = np.random.default_rng(seed).standard_normal((individuals, count)).astype(np.float32)
+    return network, weights
+
+
+def play_always_straight(game_seed):
+    """Puntuación de una partida en la que siempre se sigue recto."""
+    game = SnakeEnv()
+    game.reset(seed=game_seed)
+    while True:
+        _, _, terminated, truncated, info = game.step(ACTION_STRAIGHT)
+        if terminated or truncated:
+            return info["score"]
+
+
+def test_play_game_returns_one_score_per_individual():
+    network, weights = make_population(NOMINAL_ARCHITECTURE, 6)
+    scores = _play_game(network, _weights_to_parameters(network, weights), game_seed=3)
+    assert scores.shape == (6,)
+    assert np.all(scores >= 0)
+
+
+def test_play_game_matches_manual_game():
+    # Con todos los pesos a cero, las 3 salidas empatan y siempre se elige
+    # recto: el resultado debe coincidir con jugar a mano siempre recto
+    network, count = _build_network(_decode_architecture(NOMINAL_ARCHITECTURE))
+    parameters = _weights_to_parameters(network, np.zeros((2, count)))
+    for game_seed in range(5):
+        expected = play_always_straight(game_seed)
+        np.testing.assert_array_equal(_play_game(network, parameters, game_seed), [expected, expected])
+
+
+def test_play_game_is_reproducible():
+    network, weights = make_population(NOMINAL_ARCHITECTURE, 8)
+    parameters = _weights_to_parameters(network, weights)
+    np.testing.assert_array_equal(
+        _play_game(network, parameters, game_seed=7),
+        _play_game(network, parameters, game_seed=7),
+    )
+
+
+def test_play_game_score_does_not_depend_on_the_batch():
+    # Cada individuo obtiene lo mismo jugando solo que dentro de un lote:
+    # el resultado no depende de cómo se reparta la población
+    network, weights = make_population("TnnnnnnRnnnn", 10, seed=1)
+    together = _play_game(network, _weights_to_parameters(network, weights), game_seed=11)
+    for individual in range(len(weights)):
+        alone = _play_game(network, _weights_to_parameters(network, weights[individual:individual + 1]), 11)
+        assert alone[0] == together[individual]
+
+
+def test_play_game_identical_individuals_get_identical_scores():
+    network, weights = make_population(NOMINAL_ARCHITECTURE, 1)
+    parameters = _weights_to_parameters(network, np.repeat(weights, 4, axis=0))
+    scores = _play_game(network, parameters, game_seed=5)
+    assert len(set(scores.tolist())) == 1
+
+
+# =============================================================================
+# _evaluate_batch y evaluate_population: partidas, media y semillas
+# =============================================================================
+
+def test_evaluate_batch_is_mean_of_games():
+    network, weights = make_population(NOMINAL_ARCHITECTURE, 4)
+    connections = _decode_architecture(NOMINAL_ARCHITECTURE)
+    game_seeds = [10, 20, 30]
+
+    fitness = _evaluate_batch(connections, weights, game_seeds)
+
+    parameters = _weights_to_parameters(network, weights)
+    expected = np.mean([_play_game(network, parameters, seed) for seed in game_seeds], axis=0)
+    np.testing.assert_array_equal(fitness, expected)
+
+
+def test_evaluate_population_same_seed_same_fitness():
+    _, weights = make_population(NOMINAL_ARCHITECTURE, 6)
+    first = evaluate_population(NOMINAL_ARCHITECTURE, weights, seed=42)
+    second = evaluate_population(NOMINAL_ARCHITECTURE, weights, seed=42)
+    np.testing.assert_array_equal(first, second)
+
+
+def test_evaluate_population_uses_requested_number_of_games(monkeypatch):
+    # Se cuenta cuántas partidas se juegan por evaluación
+    import snaketics.evaluator.evaluator as module
+
+    played = []
+    original = module._play_game
+
+    def counting_play_game(network, parameters, game_seed):
+        played.append(game_seed)
+        return original(network, parameters, game_seed)
+
+    monkeypatch.setattr(module, "_play_game", counting_play_game)
+
+    evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION, seed=0)
+    assert len(played) == DEFAULT_GAMES
+
+    played.clear()
+    evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION, games=2, seed=0)
+    assert len(played) == 2
+
+
+def test_evaluate_population_all_individuals_play_same_games():
+    # Dos individuos idénticos en una población deben tener el mismo fitness
+    _, weights = make_population(NOMINAL_ARCHITECTURE, 1)
+    population = np.repeat(weights, 3, axis=0)
+    fitness = evaluate_population(NOMINAL_ARCHITECTURE, population, seed=9)
+    assert len(set(fitness.tolist())) == 1
+
+
+@pytest.mark.parametrize("games", [0, -1])
+def test_evaluate_population_rejects_invalid_games(games):
+    with pytest.raises(ValueError, match="al menos una partida"):
+        evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION, games=games)
