@@ -1,6 +1,20 @@
+"""Evaluador de redes neuronales jugando a Snake.
+
+Construye la red feedforward a partir de la cadena de arquitectura y de los
+pesos de cada individuo, y la evalúa jugando partidas de SnakeEnv.
+
+La evaluación se reparte entre varios procesos que se mantienen vivos entre
+llamadas (pool persistente). Ver la guía de uso en README.md, en esta misma
+carpeta, y la documentación de `evaluate_population`.
+"""
 from __future__ import annotations
 
+import atexit
+import multiprocessing
+import os
 import re
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 
 import numpy as np
 import torch
@@ -49,22 +63,46 @@ OUTPUT_ACTIVATION = "L"
 # y no forman parte de la cadena.
 ARCHITECTURE_PATTERN = re.compile(rf"(?:[{HIDDEN_ACTIVATIONS}]n+)+")
 
+# Pool de procesos persistente: se crea en la primera evaluación que lo
+# necesita y se reutiliza en las siguientes, para no pagar en cada
+# generación el arranque de los procesos (cargar Python y PyTorch).
+_pool: ProcessPoolExecutor | None = None
+# Número de procesos del pool actual
+_pool_workers = 0
+
 
 def evaluate_population(
     architecture: str,
     population: np.ndarray,
     games: int = DEFAULT_GAMES,
     seed: int | None = None,
+    workers: int | None = None,
 ) -> np.ndarray:
     """Evalúa jugando a Snake todos los individuos de una población.
 
     Todos los individuos comparten la arquitectura y solo se diferencian
-    en sus pesos. La población se reparte en trozos y cada trozo se
-    evalúa en lote (ver `_evaluate_batch`).
+    en sus pesos. La población se reparte en un trozo por proceso, y cada
+    trozo juega cada partida en una tarea distinta (trozos × partidas
+    tareas). Cada tarea evalúa su trozo en lote (ver `_evaluate_batch`).
 
     Cada individuo juega `games` partidas y su fitness es la media de sus
     puntuaciones. Todos los individuos juegan las mismas partidas (mismas
-    semillas), para que la comparación entre ellos sea justa.
+    semillas), para que la comparación entre ellos sea justa. El resultado
+    no depende de `workers`: con la misma semilla, se obtiene el mismo
+    fitness con cualquier número de procesos.
+
+    Procesos:
+        - Con `workers=1` todo se evalúa en el proceso que llama, sin
+          crear procesos (útil para depurar y para los tests).
+        - Con más procesos se usa un pool persistente que se crea en la
+          primera llamada y se reutiliza en las siguientes. Si una llamada
+          pide un número de procesos distinto, el pool se recrea con el
+          nuevo número. Se cierra solo al terminar el programa, o antes
+          con `shutdown()`.
+        - Los procesos se crean con el método 'spawn' (en Windows y en
+          Linux). Por eso el script principal que llama a esta función
+          debe proteger su código con `if __name__ == "__main__":`; si no,
+          cada proceso nuevo volvería a ejecutarlo al arrancar.
 
     Args:
         architecture: cadena que codifica las capas ocultas de la red
@@ -75,6 +113,9 @@ def evaluate_population(
         seed: semilla de la evaluación. Con la misma semilla, la misma
             población obtiene siempre el mismo fitness. Si es None, se
             generan partidas nuevas en cada llamada.
+        workers: número de procesos. Si es None, se usan tantos como
+            CPUs lógicas tenga la máquina (`os.cpu_count()`, o 1 si no se
+            pueden averiguar).
 
     Returns:
         Vector con el fitness de cada individuo, en el mismo orden que
@@ -83,10 +124,15 @@ def evaluate_population(
     Raises:
         ValueError: si la arquitectura no es válida, si `population` no es
             una matriz, si su número de columnas no coincide con el número
-            de parámetros de la red o si `games` es menor que 1.
+            de parámetros de la red, si `games` es menor que 1 o si
+            `workers` es menor que 1.
     """
     if games < 1:
         raise ValueError(f"Cada individuo debe jugar al menos una partida, games={games}")
+    if workers is None:
+        workers = os.cpu_count() or 1
+    if workers < 1:
+        raise ValueError(f"Hace falta al menos un proceso, workers={workers}")
 
     connections = _decode_architecture(architecture)
     _, parameter_count = _build_network(connections)
@@ -109,9 +155,104 @@ def evaluate_population(
 
     game_seeds = _game_seeds(seed, games)
 
-    # Provisional: toda la población en un único lote.
-    # El reparto entre procesos se añadirá más adelante.
-    return _evaluate_batch(connections, population, game_seeds)
+    # Con un solo proceso no se crea el pool: se evalúa aquí mismo
+    if workers == 1:
+        return _evaluate_batch(connections, population, game_seeds)
+    return _evaluate_in_pool(connections, population, game_seeds, workers)
+
+
+def shutdown() -> None:
+    """Cierra el pool de procesos del evaluador, si está abierto.
+
+    No es obligatorio llamarla: el pool se cierra solo al terminar el
+    programa. Sirve para liberar los procesos antes, por ejemplo cuando
+    se va a pasar un tiempo sin evaluar. La siguiente evaluación con más
+    de un proceso vuelve a crear el pool.
+    """
+    global _pool, _pool_workers
+    if _pool is not None:
+        _pool.shutdown()
+        _pool = None
+        _pool_workers = 0
+
+
+# El pool se cierra al terminar el programa
+atexit.register(shutdown)
+
+
+def _get_pool(workers: int) -> ProcessPoolExecutor:
+    """Devuelve el pool persistente con `workers` procesos, creándolo si
+    aún no existe o si el actual tiene otro número de procesos."""
+    global _pool, _pool_workers
+    if _pool is None or _pool_workers != workers:
+        shutdown()
+        _pool = ProcessPoolExecutor(
+            max_workers=workers,
+            # 'spawn' en todos los sistemas: mismo comportamiento en Windows
+            # y Linux, y seguro si se pasa a ejecutar las redes en la GPU
+            mp_context=multiprocessing.get_context("spawn"),
+            initializer=_init_worker,
+        )
+        _pool_workers = workers
+    return _pool
+
+
+def _init_worker() -> None:
+    """Prepara cada proceso del pool al arrancar.
+
+    Cada proceso usa un solo hilo de PyTorch: el paralelismo lo dan los
+    procesos, y si cada uno abriera varios hilos competirían por las CPUs.
+    """
+    torch.set_num_threads(1)
+
+
+def _evaluate_in_pool(
+    connections: list[tuple[int, int, str]],
+    population: np.ndarray,
+    game_seeds: list[int],
+    workers: int,
+) -> np.ndarray:
+    """Evalúa la población repartiéndola entre los procesos del pool.
+
+    La población se divide en un trozo por proceso (menos si hay menos
+    individuos que procesos, para que no haya trozos vacíos), y cada
+    trozo juega cada partida en una tarea distinta. Así, las partidas de
+    un individuo que juega mucho tiempo se reparten entre procesos en
+    lugar de jugarse una detrás de otra.
+
+    Args:
+        connections: conexiones de la red, tal como las devuelve
+            `_decode_architecture`.
+        population: matriz de forma (individuos, parámetros).
+        game_seeds: semilla de cada partida.
+        workers: número de procesos del pool.
+
+    Returns:
+        Vector con el fitness de cada individuo, en el mismo orden que
+        las filas de `population`.
+    """
+    chunks = np.array_split(population, min(workers, len(population)))
+    pool = _get_pool(workers)
+
+    # Una tarea por cada combinación (partida, trozo); cada una devuelve
+    # la puntuación de esa partida para cada individuo del trozo
+    futures = [
+        [pool.submit(_evaluate_batch, connections, chunk, [game_seed]) for chunk in chunks]
+        for game_seed in game_seeds
+    ]
+    try:
+        # Matriz (individuos, partidas): los trozos se concatenan en el
+        # orden original de la población
+        scores = np.stack(
+            [np.concatenate([future.result() for future in game_futures]) for game_futures in futures],
+            axis=1,
+        )
+    except BrokenProcessPool:
+        # Si un proceso ha muerto, el pool ya no sirve: se descarta para
+        # que la siguiente llamada cree uno nuevo
+        shutdown()
+        raise
+    return scores.mean(axis=1)
 
 
 def _game_seeds(seed: int | None, games: int) -> list[int]:

@@ -1,3 +1,7 @@
-from .evaluator import evaluate_population
+"""Evaluación de redes neuronales jugando a Snake.
 
-__all__ = ["evaluate_population"]
+Guía de uso para el algoritmo genético: ver README.md en esta carpeta.
+"""
+from .evaluator import evaluate_population, shutdown
+
+__all__ = ["evaluate_population", "shutdown"]
