@@ -12,6 +12,7 @@ from snaketics.evaluator.evaluator import (
     DEVICE,
     _build_network,
     _decode_architecture,
+    _run_networks,
     _weights_to_parameters,
     evaluate_population,
 )
@@ -271,3 +272,72 @@ def test_weights_to_parameters_type_and_device():
     for tensor in parameters.values():
         assert tensor.dtype == torch.float32
         assert tensor.device == DEVICE
+
+
+# =============================================================================
+# _run_networks
+# =============================================================================
+
+def make_batch(architecture, individuals, seed=0):
+    """Red, pesos y observaciones aleatorias para probar _run_networks."""
+    rng = np.random.default_rng(seed)
+    network, count = _build_network(_decode_architecture(architecture))
+    weights = rng.standard_normal((individuals, count)).astype(np.float32)
+    observations = torch.as_tensor(
+        rng.integers(0, 2, (individuals, INPUT_SIZE)), dtype=torch.float32, device=DEVICE
+    )
+    return network, weights, observations
+
+
+def test_run_networks_output_shape():
+    network, weights, observations = make_batch(NOMINAL_ARCHITECTURE, 6)
+    parameters = _weights_to_parameters(network, weights)
+
+    output = _run_networks(network, parameters, observations)
+
+    assert output.shape == (6, OUTPUT_SIZE)
+    assert output.dtype == torch.float32
+    assert output.device == DEVICE
+
+
+@pytest.mark.parametrize(
+    "architecture",
+    [
+        pytest.param(NOMINAL_ARCHITECTURE, id="nominal"),
+        pytest.param("SnnnnTnnnRnnnnnEnnXnnnnGnnnWnnMnnnnn", id="all-activations"),
+        pytest.param("R" + "n" * 100 + "T" + "n" * 64, id="large"),
+    ],
+)
+def test_run_networks_matches_pytorch_network(architecture):
+    # Para cada individuo, el resultado en lote debe coincidir con cargar
+    # sus pesos en la nn.Sequential y ejecutarla de forma normal
+    network, weights, observations = make_batch(architecture, 5)
+    parameters = _weights_to_parameters(network, weights)
+
+    with torch.inference_mode():
+        output = _run_networks(network, parameters, observations)
+
+    for individual in range(len(weights)):
+        nn.utils.vector_to_parameters(torch.from_numpy(weights[individual]), network.parameters())
+        with torch.inference_mode():
+            expected = network(observations[individual])
+        torch.testing.assert_close(output[individual], expected)
+
+
+def test_run_networks_individuals_are_independent():
+    # Cambiar los pesos de un individuo no debe afectar a la salida de otro
+    network, weights, observations = make_batch(NOMINAL_ARCHITECTURE, 3)
+    before = _run_networks(network, _weights_to_parameters(network, weights), observations)
+
+    weights[1] += 10.0
+    after = _run_networks(network, _weights_to_parameters(network, weights), observations)
+
+    torch.testing.assert_close(after[0], before[0])
+    torch.testing.assert_close(after[2], before[2])
+    assert not torch.allclose(after[1], before[1])
+
+
+def test_run_networks_single_individual():
+    network, weights, observations = make_batch(NOMINAL_ARCHITECTURE, 1)
+    output = _run_networks(network, _weights_to_parameters(network, weights), observations)
+    assert output.shape == (1, OUTPUT_SIZE)

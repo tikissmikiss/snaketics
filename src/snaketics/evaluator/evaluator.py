@@ -5,6 +5,7 @@ import re
 import numpy as np
 import torch
 from torch import nn
+from torch.func import functional_call
 
 # Dispositivo donde se ejecutan las redes. Por defecto CPU; para usar la
 # GPU basta con cambiarlo a torch.device("cuda").
@@ -207,3 +208,35 @@ def _weights_to_parameters(network: nn.Sequential, weights: np.ndarray) -> dict[
         parameters[name] = block.reshape(individual_count, *parameter.shape)
         offset += size
     return parameters
+
+
+def _run_networks(
+    network: nn.Sequential,
+    parameters: dict[str, torch.Tensor],
+    observations: torch.Tensor,
+) -> torch.Tensor:
+    """Calcula la salida de la red para varios individuos a la vez, cada
+    uno con sus propios pesos y su propia observación.
+
+    `functional_call` ejecuta la red con unos pesos externos en lugar de
+    los suyos, y `torch.vmap` repite esa ejecución para cada individuo
+    del lote en una sola llamada.
+
+    Args:
+        network: red construida por `_build_network`; se usa su estructura
+            (capas y activaciones), no sus pesos.
+        parameters: pesos apilados por individuo, tal como los devuelve
+            `_weights_to_parameters`.
+        observations: tensor de forma (individuos, INPUT_SIZE).
+
+    Returns:
+        Tensor de forma (individuos, OUTPUT_SIZE) con las puntuaciones de
+        cada acción para cada individuo.
+    """
+
+    def forward_one(individual_parameters, observation):
+        # La red ejecutada con los pesos de un único individuo
+        return functional_call(network, individual_parameters, (observation,))
+
+    # vmap recorre a la vez el primer eje de los pesos y de las observaciones
+    return torch.vmap(forward_one)(parameters, observations)
