@@ -186,6 +186,35 @@ def test_evaluate_population_is_public():
     assert evaluator_package.evaluate_population is evaluate_population
 
 
+def test_parameter_count_is_public():
+    assert evaluator_package.parameter_count is evaluator_module.parameter_count
+
+
+@pytest.mark.parametrize(
+    "architecture, expected",
+    [
+        (NOMINAL_ARCHITECTURE, 304 * 8 + 8 + 8 * 3 + 3),
+        ("Rn", 304 * 1 + 1 + 1 * 3 + 3),
+        ("T" + "n" * 16 + "R" + "n" * 8, 304 * 16 + 16 + 16 * 8 + 8 + 8 * 3 + 3),
+    ],
+)
+def test_parameter_count(architecture, expected):
+    assert evaluator_module.parameter_count(architecture) == expected
+
+
+def test_parameter_count_is_the_population_width():
+    # Una población con parameter_count columnas se acepta sin error
+    architecture = "G" + "n" * 5 + "S" + "n" * 2
+    population = np.zeros((2, evaluator_module.parameter_count(architecture)), dtype=np.float32)
+    fitness = evaluate_population(architecture, population, games=1, seed=0, workers=1)
+    assert fitness.shape == (2,)
+
+
+def test_parameter_count_rejects_invalid_architecture():
+    with pytest.raises(ValueError, match="Arquitectura no válida"):
+        evaluator_module.parameter_count("nnn")
+
+
 def test_evaluate_population_rejects_invalid_architecture():
     with pytest.raises(ValueError, match="Arquitectura no válida"):
         evaluate_population("nnn", NOMINAL_POPULATION)

@@ -100,9 +100,11 @@ def evaluate_population(
           nuevo número. Se cierra solo al terminar el programa, o antes
           con `shutdown()`.
         - Los procesos se crean con el método 'spawn' (en Windows y en
-          Linux). Por eso el script principal que llama a esta función
-          debe proteger su código con `if __name__ == "__main__":`; si no,
-          cada proceso nuevo volvería a ejecutarlo al arrancar.
+          Linux). Por eso el punto de entrada del programa (el script que
+          se ejecuta directamente, aunque no llame a esta función) debe
+          proteger su código con `if __name__ == "__main__":`, y ningún
+          módulo debe hacer trabajo al importarse; si no, cada proceso
+          nuevo lo volvería a ejecutar al arrancar.
 
     Args:
         architecture: cadena que codifica las capas ocultas de la red
@@ -135,7 +137,7 @@ def evaluate_population(
         raise ValueError(f"Hace falta al menos un proceso, workers={workers}")
 
     connections = _decode_architecture(architecture)
-    _, parameter_count = _build_network(connections)
+    _, expected_count = _build_network(connections)
 
     # Se valida aquí, una sola vez, antes de repartir la población
     if population.ndim != 2:
@@ -143,9 +145,9 @@ def evaluate_population(
             f"La población debe ser una matriz (individuos, parámetros), "
             f"tiene {population.ndim} dimensiones"
         )
-    if population.shape[1] != parameter_count:
+    if population.shape[1] != expected_count:
         raise ValueError(
-            f"Cada individuo debe tener {parameter_count} parámetros, "
+            f"Cada individuo debe tener {expected_count} parámetros, "
             f"tiene {population.shape[1]}"
         )
 
@@ -159,6 +161,28 @@ def evaluate_population(
     if workers == 1:
         return _evaluate_batch(connections, population, game_seeds)
     return _evaluate_in_pool(connections, population, game_seeds, workers)
+
+
+def parameter_count(architecture: str) -> int:
+    """Número de parámetros (pesos y sesgos) de la red de una arquitectura.
+
+    Es el número de columnas que debe tener la matriz de población que se
+    pasa a `evaluate_population` con esa arquitectura.
+
+    Ejemplo:
+        parameter_count('R' + 'n'*8)  ->  304*8 + 8 + 8*3 + 3 = 2467
+
+    Args:
+        architecture: cadena que codifica las capas ocultas de la red.
+
+    Returns:
+        Número total de pesos y sesgos de la red.
+
+    Raises:
+        ValueError: si la arquitectura no es válida.
+    """
+    _, count = _build_network(_decode_architecture(architecture))
+    return count
 
 
 def shutdown() -> None:

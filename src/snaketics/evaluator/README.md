@@ -12,13 +12,13 @@ llama al evaluador.
 ```python
 import numpy as np
 
-from snaketics.evaluator import evaluate_population
+from snaketics.evaluator import evaluate_population, parameter_count
 
 
 def main():
-    architecture = "R" + "n" * 8          # 304 -> 8 ReLU -> 3
-    parameter_count = 304 * 8 + 8 + 8 * 3 + 3  # 2467
-    population = np.random.default_rng(0).normal(size=(200, parameter_count)).astype(np.float32)
+    architecture = "R" + "n" * 8                # 304 -> 8 ReLU -> 3
+    columns = parameter_count(architecture)     # 2467
+    population = np.random.default_rng(0).normal(size=(200, columns)).astype(np.float32)
 
     fitness = evaluate_population(architecture, population, seed=2026)
     print(fitness.max())
@@ -32,8 +32,13 @@ if __name__ == "__main__":   # obligatorio, ver «Procesos»
 
 ```python
 evaluate_population(architecture, population, games=5, seed=None, workers=None) -> np.ndarray
+parameter_count(architecture) -> int
 shutdown() -> None
 ```
+
+`parameter_count` devuelve el número de pesos y sesgos de la red de una
+arquitectura, es decir, el número de columnas que debe tener `population`.
+Lanza `ValueError` si la arquitectura no es válida.
 
 | Parámetro | Descripción |
 |---|---|
@@ -82,8 +87,9 @@ de PyTorch: capa a capa, de la entrada a la salida, primero la matriz de
 pesos `weight` (forma `(salidas, entradas)`, aplanada por filas) y después
 el vector de sesgos `bias`.
 
-Número de parámetros: para cada conexión entre una capa de `a` neuronas y
-la siguiente de `b`, `a * b + b`. Por ejemplo, para `"R" + "n" * 8`:
+Número de parámetros: lo calcula `parameter_count(architecture)`. Para
+cada conexión entre una capa de `a` neuronas y la siguiente de `b` hay
+`a * b + b` parámetros; por ejemplo, para `"R" + "n" * 8`:
 `304 * 8 + 8 + 8 * 3 + 3 = 2467`.
 
 El evaluador no comprueba si hay `NaN` o `inf` en los pesos: el genético
@@ -117,6 +123,34 @@ La evaluación se reparte entre varios procesos. Hay que tener en cuenta:
    procesos se crean con el método `spawn` (en Windows y en Linux), que
    importa de nuevo el script principal en cada proceso nuevo. Sin esa
    protección, cada proceso volvería a ejecutar el algoritmo genético.
+
+   Va **solo en el punto de entrada del programa**: el fichero que se
+   ejecuta directamente (`python run.py`, o el módulo de
+   `python -m paquete.modulo`). Si la cadena de llamadas es
+   «script de arranque → genético de arquitecturas → genético de pesos →
+   evaluador», va en el script de arranque; los módulos intermedios no lo
+   necesitan.
+
+   ```python
+   # run.py (punto de entrada)
+   from mi_paquete.architecture_ga import evolve_architectures
+
+   def main():
+       ...  # leer la configuración y lanzar la evolución
+
+   if __name__ == "__main__":
+       main()
+   ```
+
+   Lo que sí deben cumplir **todos los módulos** (genético de
+   arquitecturas, genético de pesos, etc.) es no hacer trabajo al
+   importarse: a nivel de módulo solo imports, constantes y definiciones
+   de funciones y clases. Cada proceso nuevo importa de nuevo el punto de
+   entrada y, con él, todos los módulos que este importa; cualquier código
+   suelto a nivel de módulo se ejecutaría una vez en cada proceso.
+
+   Los tests con pytest no lo necesitan, porque pytest ya protege su
+   punto de entrada.
 2. **El pool es persistente.** Se crea en la primera llamada con más de un
    proceso y se reutiliza en las siguientes, así que el arranque de los
    procesos (cargar Python y PyTorch) solo se paga una vez. Ese arranque

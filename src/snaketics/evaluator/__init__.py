@@ -2,6 +2,6 @@
 
 Guía de uso para el algoritmo genético: ver README.md en esta carpeta.
 """
-from .evaluator import evaluate_population, shutdown
+from .evaluator import evaluate_population, parameter_count, shutdown
 
-__all__ = ["evaluate_population", "shutdown"]
+__all__ = ["evaluate_population", "parameter_count", "shutdown"]
