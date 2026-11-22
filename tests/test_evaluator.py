@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+import torch
 from torch import nn
 
 import snaketics.evaluator as evaluator_package
@@ -8,8 +9,10 @@ from snaketics.evaluator.evaluator import (
     HIDDEN_ACTIVATIONS,
     INPUT_SIZE,
     OUTPUT_SIZE,
+    DEVICE,
     _build_network,
     _decode_architecture,
+    _weights_to_parameters,
     evaluate_population,
 )
 
@@ -178,8 +181,93 @@ def test_evaluate_population_rejects_invalid_architecture():
 
 
 def test_evaluate_population_accepts_valid_architecture():
-    # Con una arquitectura válida no hay ValueError.
+    # Con una arquitectura y una población válidas no hay ValueError.
     # Provisional: aún no se juega y se lanza NotImplementedError;
     # hay que actualizar este test cuando se implemente.
     with pytest.raises(NotImplementedError):
         evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION)
+
+
+# =============================================================================
+# evaluate_population: validación de la población
+# =============================================================================
+
+@pytest.mark.parametrize(
+    "population",
+    [
+        pytest.param(np.zeros(2467), id="vector"),
+        pytest.param(np.zeros((2, 4, 2467)), id="3d"),
+    ],
+)
+def test_evaluate_population_rejects_non_matrix(population):
+    with pytest.raises(ValueError, match="matriz"):
+        evaluate_population(NOMINAL_ARCHITECTURE, population)
+
+
+@pytest.mark.parametrize("columns", [2466, 2468, 0])
+def test_evaluate_population_rejects_wrong_parameter_count(columns):
+    with pytest.raises(ValueError, match="2467 parámetros"):
+        evaluate_population(NOMINAL_ARCHITECTURE, np.zeros((4, columns)))
+
+
+def test_evaluate_population_empty_returns_empty_vector():
+    fitness = evaluate_population(NOMINAL_ARCHITECTURE, np.zeros((0, 2467)))
+    assert isinstance(fitness, np.ndarray)
+    assert fitness.shape == (0,)
+
+
+def test_evaluate_population_empty_still_checks_parameter_count():
+    with pytest.raises(ValueError, match="parámetros"):
+        evaluate_population(NOMINAL_ARCHITECTURE, np.zeros((0, 10)))
+
+
+# =============================================================================
+# _weights_to_parameters
+# =============================================================================
+
+def test_weights_to_parameters_shapes():
+    network, count = _build_network([(304, 8, "R"), (8, 3, "L")])
+    parameters = _weights_to_parameters(network, np.zeros((5, count)))
+
+    assert list(parameters) == ["0.weight", "0.bias", "2.weight", "2.bias"]
+    assert parameters["0.weight"].shape == (5, 8, 304)
+    assert parameters["0.bias"].shape == (5, 8)
+    assert parameters["2.weight"].shape == (5, 3, 8)
+    assert parameters["2.bias"].shape == (5, 3)
+
+
+def test_weights_to_parameters_follows_pytorch_order():
+    # Para cada individuo, el resultado debe coincidir con cargar su fila
+    # en la red con la función de PyTorch que define el orden de referencia
+    network, count = _build_network(_decode_architecture("TnnnnnSnnnXnnnn"))
+    rng = np.random.default_rng(0)
+    weights = rng.standard_normal((4, count)).astype(np.float32)
+
+    parameters = _weights_to_parameters(network, weights)
+
+    for individual in range(len(weights)):
+        nn.utils.vector_to_parameters(torch.from_numpy(weights[individual]), network.parameters())
+        for name, expected in network.named_parameters():
+            assert torch.equal(parameters[name][individual], expected.detach())
+
+
+def test_weights_to_parameters_uses_every_weight_once():
+    network, count = _build_network(_decode_architecture("RnnnnGnnn"))
+    weights = np.arange(2 * count, dtype=np.float32).reshape(2, count)
+
+    parameters = _weights_to_parameters(network, weights)
+
+    # Al aplanar los parámetros de cada individuo se recupera su fila exacta
+    for individual in range(2):
+        flat = torch.cat([p[individual].flatten() for p in parameters.values()])
+        assert torch.equal(flat, torch.from_numpy(weights[individual]))
+
+
+def test_weights_to_parameters_type_and_device():
+    network, count = _build_network([(304, 8, "R"), (8, 3, "L")])
+    # Pesos en float64, como los generaría NumPy por defecto
+    parameters = _weights_to_parameters(network, np.ones((3, count), dtype=np.float64))
+
+    for tensor in parameters.values():
+        assert tensor.dtype == torch.float32
+        assert tensor.device == DEVICE

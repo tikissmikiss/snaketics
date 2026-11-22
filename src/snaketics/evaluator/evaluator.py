@@ -3,7 +3,12 @@ from __future__ import annotations
 import re
 
 import numpy as np
+import torch
 from torch import nn
+
+# Dispositivo donde se ejecutan las redes. Por defecto CPU; para usar la
+# GPU basta con cambiarlo a torch.device("cuda").
+DEVICE = torch.device("cpu")
 
 # Tamaño de la red, fijado por el tablero de 10x10:
 # entrada = 10 x 10 casillas x 3 canales + 4 bits de dirección
@@ -51,9 +56,28 @@ def evaluate_population(architecture: str, population: np.ndarray) -> np.ndarray
         las filas de `population`.
 
     Raises:
-        ValueError: si la arquitectura no es válida.
+        ValueError: si la arquitectura no es válida, si `population` no es
+            una matriz o si su número de columnas no coincide con el número
+            de parámetros de la red.
     """
     connections = _decode_architecture(architecture)
+    _, parameter_count = _build_network(connections)
+
+    # Se valida aquí, una sola vez, antes de repartir la población
+    if population.ndim != 2:
+        raise ValueError(
+            f"La población debe ser una matriz (individuos, parámetros), "
+            f"tiene {population.ndim} dimensiones"
+        )
+    if population.shape[1] != parameter_count:
+        raise ValueError(
+            f"Cada individuo debe tener {parameter_count} parámetros, "
+            f"tiene {population.shape[1]}"
+        )
+
+    # Sin individuos no hay nada que jugar
+    if population.shape[0] == 0:
+        return np.empty(0)
 
     # Provisional: toda la población en un único lote.
     # El reparto entre procesos se añadirá más adelante.
@@ -78,7 +102,8 @@ def _evaluate_batch(
     Returns:
         Vector con el fitness de cada individuo del subconjunto.
     """
-    network, parameter_count = _build_network(connections)
+    network, _ = _build_network(connections)
+    parameters = _weights_to_parameters(network, weights)
 
     raise NotImplementedError
 
@@ -122,7 +147,7 @@ def _decode_architecture(architecture: str) -> list[tuple[int, int, str]]:
     return list(zip(layer_sizes[:-1], layer_sizes[1:], activations))
 
 
-def _build_network(connections: list[tuple[int, int, str]],) -> tuple[nn.Sequential, int]:
+def _build_network(connections: list[tuple[int, int, str]]) -> tuple[nn.Sequential, int]:
     """Construye la red feedforward densa a partir de sus conexiones.
 
     Ejemplo:
@@ -147,3 +172,38 @@ def _build_network(connections: list[tuple[int, int, str]],) -> tuple[nn.Sequent
     network = nn.Sequential(*layers)
     parameter_count = sum(parameter.numel() for parameter in network.parameters())
     return network, parameter_count
+
+
+def _weights_to_parameters(network: nn.Sequential, weights: np.ndarray) -> dict[str, torch.Tensor]:
+    """Convierte la matriz de pesos de varios individuos en los parámetros
+    de la red, apilados por individuo.
+
+    Cada fila de `weights` contiene los parámetros de un individuo en el
+    orden de PyTorch: capa a capa, primero `weight` (aplanado por filas)
+    y después `bias`.
+
+    Ejemplo, para 304 -> 8 -> 3 y N individuos:
+        weights (N, 2467)  ->  {'0.weight': (N, 8, 304), '0.bias': (N, 8),
+                                '2.weight': (N, 3, 8),   '2.bias': (N, 3)}
+
+    Args:
+        network: red construida por `_build_network`; solo se usan los
+            nombres y las formas de sus parámetros.
+        weights: matriz de forma (individuos, parámetros).
+
+    Returns:
+        Diccionario con un tensor float32 en DEVICE por cada parámetro de
+        la red, con un primer eje adicional para los individuos.
+    """
+    all_weights = torch.as_tensor(weights, dtype=torch.float32, device=DEVICE)
+    individual_count = all_weights.shape[0]
+
+    parameters = {}
+    offset = 0
+    for name, parameter in network.named_parameters():
+        size = parameter.numel()
+        # Columnas de este parámetro, con la forma de la red por individuo
+        block = all_weights[:, offset:offset + size]
+        parameters[name] = block.reshape(individual_count, *parameter.shape)
+        offset += size
+    return parameters
