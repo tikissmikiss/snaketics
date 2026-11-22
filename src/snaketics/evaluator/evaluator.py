@@ -107,12 +107,24 @@ def evaluate_population(
     if population.shape[0] == 0:
         return np.empty(0)
 
-    # Una semilla por partida, comunes a todos los individuos
-    game_seeds = np.random.default_rng(seed).integers(0, 2**31, size=games).tolist()
+    game_seeds = _game_seeds(seed, games)
 
     # Provisional: toda la población en un único lote.
     # El reparto entre procesos se añadirá más adelante.
     return _evaluate_batch(connections, population, game_seeds)
+
+
+def _game_seeds(seed: int | None, games: int) -> list[int]:
+    """Semillas de las partidas de una evaluación, comunes a todos los individuos.
+
+    Args:
+        seed: semilla de la evaluación, o None para generar partidas nuevas.
+        games: número de partidas.
+
+    Returns:
+        Lista con una semilla por partida.
+    """
+    return np.random.default_rng(seed).integers(0, 2**31, size=games).tolist()
 
 
 def _evaluate_batch(
