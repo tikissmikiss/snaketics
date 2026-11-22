@@ -5,6 +5,7 @@ from torch import nn
 
 import snaketics.evaluator as evaluator_package
 import snaketics.evaluator.evaluator as evaluator_module
+from snaketics.evaluator import parallel
 from snaketics.game import SnakeEnv
 from snaketics.evaluator.evaluator import (
     ACTION_LEFT,
@@ -558,7 +559,7 @@ def test_evaluate_population_rejects_invalid_games(games):
 def close_pool_at_end():
     # Los tests de este módulo pueden dejar el pool abierto: se cierra al final
     yield
-    evaluator_module.shutdown()
+    parallel.shutdown()
 
 
 @pytest.mark.parametrize(
@@ -573,8 +574,8 @@ def close_pool_at_end():
 def test_evaluate_population_parallel_matches_single_process(workers, individuals):
     _, weights = make_population(NOMINAL_ARCHITECTURE, individuals, seed=3)
     single = evaluate_population(NOMINAL_ARCHITECTURE, weights, seed=11, workers=1)
-    parallel = evaluate_population(NOMINAL_ARCHITECTURE, weights, seed=11, workers=workers)
-    np.testing.assert_array_equal(parallel, single)
+    distributed = evaluate_population(NOMINAL_ARCHITECTURE, weights, seed=11, workers=workers)
+    np.testing.assert_array_equal(distributed, single)
 
 
 def test_evaluate_population_parallel_keeps_population_order():
@@ -583,8 +584,8 @@ def test_evaluate_population_parallel_keeps_population_order():
     _, weights = make_population("Tnnnn", 12, seed=8)
     single = evaluate_population("Tnnnn", weights, seed=4, workers=1)
     assert len(set(single.tolist())) > 1, "la prueba necesita fitness distintos"
-    parallel = evaluate_population("Tnnnn", weights, seed=4, workers=5)
-    np.testing.assert_array_equal(parallel, single)
+    distributed = evaluate_population("Tnnnn", weights, seed=4, workers=5)
+    np.testing.assert_array_equal(distributed, single)
 
 
 @pytest.mark.parametrize("workers", [0, -2])
@@ -594,9 +595,9 @@ def test_evaluate_population_rejects_invalid_workers(workers):
 
 
 def test_single_worker_does_not_create_pool():
-    evaluator_module.shutdown()
+    parallel.shutdown()
     evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION, seed=0, workers=1)
-    assert evaluator_module._pool is None
+    assert parallel._pool is None
 
 
 @pytest.mark.parametrize("cpu_count, expected", [(6, 6), (None, 1)])
@@ -617,33 +618,9 @@ def test_default_workers_is_cpu_count(monkeypatch, cpu_count, expected):
     assert requested == [expected]
 
 
-def test_pool_is_reused_between_calls():
+def test_evaluate_population_reuses_pool_between_calls():
     evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION, seed=0, workers=2)
-    first_pool = evaluator_module._pool
+    first_pool = parallel._pool
     evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION, seed=1, workers=2)
     assert first_pool is not None
-    assert evaluator_module._pool is first_pool
-
-
-def test_pool_is_recreated_with_different_workers():
-    evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION, seed=0, workers=2)
-    first_pool = evaluator_module._pool
-    evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION, seed=0, workers=3)
-    assert evaluator_module._pool is not first_pool
-    assert evaluator_module._pool_workers == 3
-
-
-def test_shutdown_closes_pool_and_next_call_recreates_it():
-    evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION, seed=0, workers=2)
-    evaluator_module.shutdown()
-    assert evaluator_module._pool is None
-    # Cerrar dos veces no falla
-    evaluator_module.shutdown()
-
-    fitness = evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION, seed=0, workers=2)
-    assert fitness.shape == (len(NOMINAL_POPULATION),)
-    assert evaluator_module._pool is not None
-
-
-def test_shutdown_is_public():
-    assert evaluator_package.shutdown is evaluator_module.shutdown
+    assert parallel._pool is first_pool

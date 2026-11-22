@@ -117,7 +117,9 @@ la capa (inicialización de Xavier o de He) en redes grandes.
 
 ## Procesos
 
-La evaluación se reparte entre varios procesos. Hay que tener en cuenta:
+La evaluación se reparte entre varios procesos. El reparto de la población
+está en `evaluator.py` y la gestión del pool de procesos en `parallel.py`.
+Hay que tener en cuenta:
 
 1. **El script principal debe usar `if __name__ == "__main__":`.** Los
    procesos se crean con el método `spawn` (en Windows y en Linux), que

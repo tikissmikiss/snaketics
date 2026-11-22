@@ -4,17 +4,13 @@ Construye la red feedforward a partir de la cadena de arquitectura y de los
 pesos de cada individuo, y la evalúa jugando partidas de SnakeEnv.
 
 La evaluación se reparte entre varios procesos que se mantienen vivos entre
-llamadas (pool persistente). Ver la guía de uso en README.md, en esta misma
-carpeta, y la documentación de `evaluate_population`.
+llamadas (pool persistente, en el módulo `parallel`). Ver la guía de uso en
+README.md, en esta misma carpeta, y la documentación de `evaluate_population`.
 """
 from __future__ import annotations
 
-import atexit
-import multiprocessing
 import os
 import re
-from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
 
 import numpy as np
 import torch
@@ -22,6 +18,8 @@ from torch import nn
 from torch.func import functional_call
 
 from snaketics.game import SnakeEnv
+
+from . import parallel
 
 # Dispositivo donde se ejecutan las redes. Por defecto CPU; para usar la
 # GPU basta con cambiarlo a torch.device("cuda").
@@ -62,13 +60,6 @@ OUTPUT_ACTIVATION = "L"
 # activación seguida de sus neuronas. La entrada y la salida son fijas
 # y no forman parte de la cadena.
 ARCHITECTURE_PATTERN = re.compile(rf"(?:[{HIDDEN_ACTIVATIONS}]n+)+")
-
-# Pool de procesos persistente: se crea en la primera evaluación que lo
-# necesita y se reutiliza en las siguientes, para no pagar en cada
-# generación el arranque de los procesos (cargar Python y PyTorch).
-_pool: ProcessPoolExecutor | None = None
-# Número de procesos del pool actual
-_pool_workers = 0
 
 
 def evaluate_population(
@@ -185,51 +176,6 @@ def parameter_count(architecture: str) -> int:
     return count
 
 
-def shutdown() -> None:
-    """Cierra el pool de procesos del evaluador, si está abierto.
-
-    No es obligatorio llamarla: el pool se cierra solo al terminar el
-    programa. Sirve para liberar los procesos antes, por ejemplo cuando
-    se va a pasar un tiempo sin evaluar. La siguiente evaluación con más
-    de un proceso vuelve a crear el pool.
-    """
-    global _pool, _pool_workers
-    if _pool is not None:
-        _pool.shutdown()
-        _pool = None
-        _pool_workers = 0
-
-
-# El pool se cierra al terminar el programa
-atexit.register(shutdown)
-
-
-def _get_pool(workers: int) -> ProcessPoolExecutor:
-    """Devuelve el pool persistente con `workers` procesos, creándolo si
-    aún no existe o si el actual tiene otro número de procesos."""
-    global _pool, _pool_workers
-    if _pool is None or _pool_workers != workers:
-        shutdown()
-        _pool = ProcessPoolExecutor(
-            max_workers=workers,
-            # 'spawn' en todos los sistemas: mismo comportamiento en Windows
-            # y Linux, y seguro si se pasa a ejecutar las redes en la GPU
-            mp_context=multiprocessing.get_context("spawn"),
-            initializer=_init_worker,
-        )
-        _pool_workers = workers
-    return _pool
-
-
-def _init_worker() -> None:
-    """Prepara cada proceso del pool al arrancar.
-
-    Cada proceso usa un solo hilo de PyTorch: el paralelismo lo dan los
-    procesos, y si cada uno abriera varios hilos competirían por las CPUs.
-    """
-    torch.set_num_threads(1)
-
-
 def _evaluate_in_pool(
     connections: list[tuple[int, int, str]],
     population: np.ndarray,
@@ -256,27 +202,21 @@ def _evaluate_in_pool(
         las filas de `population`.
     """
     chunks = np.array_split(population, min(workers, len(population)))
-    pool = _get_pool(workers)
 
-    # Una tarea por cada combinación (partida, trozo); cada una devuelve
-    # la puntuación de esa partida para cada individuo del trozo
-    futures = [
-        [pool.submit(_evaluate_batch, connections, chunk, [game_seed]) for chunk in chunks]
-        for game_seed in game_seeds
+    # Una tarea por cada combinación (partida, trozo), ordenadas por
+    # partida; cada una devuelve la puntuación de esa partida para cada
+    # individuo del trozo
+    tasks = [(connections, chunk, [game_seed]) for game_seed in game_seeds for chunk in chunks]
+    results = parallel.run_tasks(_evaluate_batch, tasks, workers)
+
+    # Resultados de cada partida: los trozos concatenados en el orden
+    # original de la población
+    games = [
+        np.concatenate(results[game * len(chunks):(game + 1) * len(chunks)])
+        for game in range(len(game_seeds))
     ]
-    try:
-        # Matriz (individuos, partidas): los trozos se concatenan en el
-        # orden original de la población
-        scores = np.stack(
-            [np.concatenate([future.result() for future in game_futures]) for game_futures in futures],
-            axis=1,
-        )
-    except BrokenProcessPool:
-        # Si un proceso ha muerto, el pool ya no sirve: se descarta para
-        # que la siguiente llamada cree uno nuevo
-        shutdown()
-        raise
-    return scores.mean(axis=1)
+    # Matriz (individuos, partidas) y media por individuo
+    return np.stack(games, axis=1).mean(axis=1)
 
 
 def _game_seeds(seed: int | None, games: int) -> list[int]:
