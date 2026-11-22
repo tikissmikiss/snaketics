@@ -1,6 +1,8 @@
+import numpy as np
 import pytest
 from torch import nn
 
+import snaketics.evaluator as evaluator_package
 from snaketics.evaluator.evaluator import (
     ACTIVATION_MODULES,
     HIDDEN_ACTIVATIONS,
@@ -8,7 +10,7 @@ from snaketics.evaluator.evaluator import (
     OUTPUT_SIZE,
     _build_network,
     _decode_architecture,
-    evaluate,
+    evaluate_population,
 )
 
 # Arquitectura nominal: una capa oculta de 8 ReLU (red 304 -> 8 -> 3)
@@ -159,17 +161,25 @@ def test_build_network_one_activation_per_hidden_layer():
 
 
 # =============================================================================
-# evaluate: validación de la arquitectura
+# evaluate_population: validación de la arquitectura
 # =============================================================================
 
-def test_evaluate_rejects_invalid_architecture():
+# Población de 4 individuos para la arquitectura nominal (2467 parámetros)
+NOMINAL_POPULATION = np.zeros((4, 2467), dtype=np.float32)
+
+
+def test_evaluate_population_is_public():
+    assert evaluator_package.evaluate_population is evaluate_population
+
+
+def test_evaluate_population_rejects_invalid_architecture():
     with pytest.raises(ValueError, match="Arquitectura no válida"):
-        evaluate("nnn", [])
+        evaluate_population("nnn", NOMINAL_POPULATION)
 
 
-def test_evaluate_accepts_valid_architecture():
+def test_evaluate_population_accepts_valid_architecture():
     # Con una arquitectura válida no hay ValueError.
-    # Provisional: evaluate aún no juega y lanza NotImplementedError;
+    # Provisional: aún no se juega y se lanza NotImplementedError;
     # hay que actualizar este test cuando se implemente.
     with pytest.raises(NotImplementedError):
-        evaluate(NOMINAL_ARCHITECTURE, [])
+        evaluate_population(NOMINAL_ARCHITECTURE, NOMINAL_POPULATION)

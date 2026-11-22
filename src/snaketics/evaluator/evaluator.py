@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import re
-from typing import Sequence
 
+import numpy as np
 from torch import nn
 
 # Tamaño de la red, fijado por el tablero de 10x10:
@@ -33,22 +33,51 @@ OUTPUT_ACTIVATION = "L"
 ARCHITECTURE_PATTERN = re.compile(rf"(?:[{HIDDEN_ACTIVATIONS}]n+)+")
 
 
-def evaluate(architecture: str, weights: Sequence[float]) -> float:
-    """Construye la red descrita por `architecture`, le asigna `weights`
-    y la evalúa jugando a Snake.
+def evaluate_population(architecture: str, population: np.ndarray) -> np.ndarray:
+    """Evalúa jugando a Snake todos los individuos de una población.
+
+    Todos los individuos comparten la arquitectura y solo se diferencian
+    en sus pesos. La población se reparte en trozos y cada trozo se
+    evalúa en lote (ver `_evaluate_batch`).
 
     Args:
         architecture: cadena que codifica las capas ocultas de la red
             (símbolos de activación y neuronas 'n').
-        weights: pesos y sesgos de la red concatenados.
+        population: matriz de forma (individuos, parámetros); cada fila
+            son los pesos y sesgos concatenados de un individuo.
 
     Returns:
-        Fitness obtenido jugando.
+        Vector con el fitness de cada individuo, en el mismo orden que
+        las filas de `population`.
 
     Raises:
         ValueError: si la arquitectura no es válida.
     """
     connections = _decode_architecture(architecture)
+
+    # Provisional: toda la población en un único lote.
+    # El reparto entre procesos se añadirá más adelante.
+    return _evaluate_batch(connections, population)
+
+
+def _evaluate_batch(
+    connections: list[tuple[int, int, str]],
+    weights: np.ndarray,
+) -> np.ndarray:
+    """Evalúa en lote un subconjunto de la población jugando a Snake.
+
+    Construye la red una sola vez y juega las partidas de todos los
+    individuos del subconjunto a la vez, con una llamada a la red por paso.
+
+    Args:
+        connections: conexiones de la red, tal como las devuelve
+            `_decode_architecture`.
+        weights: matriz de forma (individuos, parámetros) con los pesos
+            de los individuos del subconjunto.
+
+    Returns:
+        Vector con el fitness de cada individuo del subconjunto.
+    """
     network, parameter_count = _build_network(connections)
 
     raise NotImplementedError
