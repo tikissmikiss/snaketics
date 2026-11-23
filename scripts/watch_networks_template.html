@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>snaketics · Repetición de partidas</title>
+<style>
+  :root {
+    --surface: #fcfcfb; --page: #f9f9f7; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+    --grid: #e1e0d9; --border: rgba(11, 11, 11, 0.10); --accent: #2a78d6; --accent-soft: #cde2fb;
+    --head: #184f95; --apple: #e34948; --negative: #e34948;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 18px 24px 10px; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  .subtitle { color: var(--ink-2); font-size: 13px; }
+  main { display: grid; grid-template-columns: 250px auto 280px; gap: 18px; padding: 8px 24px 24px;
+         align-items: start; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted);
+             margin: 0 0 10px; }
+  .individuals { max-height: 640px; overflow-y: auto; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; width: 100%; padding: 7px 9px;
+         border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; cursor: pointer;
+         text-align: left; font-variant-numeric: tabular-nums; }
+  .row:hover { background: var(--page); }
+  .row.selected { background: var(--accent-soft); }
+  .row .meta { color: var(--ink-2); font-size: 12px; }
+  .games { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .games button { border: 1px solid var(--border); background: var(--surface); border-radius: 6px;
+                  padding: 5px 9px; font: inherit; font-size: 13px; cursor: pointer; color: var(--ink);
+                  font-variant-numeric: tabular-nums; }
+  .games button.selected { border-color: var(--accent); background: var(--accent-soft); }
+  canvas { display: block; border-radius: 8px; background: var(--surface); }
+  .controls { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+  .controls button { border: 1px solid var(--border); background: var(--surface); border-radius: 6px;
+                     width: 38px; height: 32px; font-size: 15px; cursor: pointer; color: var(--ink); }
+  .controls button.primary { background: var(--accent); border-color: var(--accent); color: #fff; width: 48px; }
+  .controls select { height: 32px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+                     font: inherit; padding: 0 6px; color: var(--ink); }
+  input[type=range] { width: 100%; margin-top: 10px; accent-color: var(--accent); }
+  .stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--grid);
+          font-variant-numeric: tabular-nums; }
+  .stat span:first-child { color: var(--ink-2); }
+  .stat span:last-child { font-weight: 600; }
+  .outputs { margin-top: 14px; }
+  .output { display: grid; grid-template-columns: 64px 1fr 56px; align-items: center; gap: 8px;
+            margin-bottom: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .output .label { color: var(--ink-2); }
+  .output.chosen .label { color: var(--ink); font-weight: 600; }
+  .bar { position: relative; height: 14px; background: var(--page); border-radius: 4px; }
+  .bar .zero { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--muted); }
+  .bar .fill { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; background: var(--muted); }
+  .output.chosen .fill { background: var(--accent); }
+  .output .value { text-align: right; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .reason { margin-top: 12px; padding: 8px 10px; border-radius: 6px; background: var(--page); color: var(--ink-2);
+            font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Repetición de partidas</h1>
+  <div class="subtitle" id="subtitle"></div>
+</header>
+<main>
+  <section class="card">
+    <h2>Mejores individuos</h2>
+    <div class="individuals" id="individuals"></div>
+  </section>
+
+  <section class="card">
+    <h2>Partida</h2>
+    <div class="games" id="games"></div>
+    <canvas id="board" width="440" height="440"></canvas>
+    <div class="controls">
+      <button id="restart" title="Volver al inicio">⏮</button>
+      <button id="back" title="Paso anterior (←)">◀</button>
+      <button id="play" class="primary" title="Reproducir / pausa (espacio)">▶</button>
+      <button id="forward" title="Paso siguiente (→)">▶▏</button>
+      <select id="speed" title="Pasos por segundo">
+        <option value="2">2 pasos/s</option>
+        <option value="5">5 pasos/s</option>
+        <option value="10" selected>10 pasos/s</option>
+        <option value="25">25 pasos/s</option>
+        <option value="60">60 pasos/s</option>
+      </select>
+    </div>
+    <input type="range" id="timeline" min="0" value="0">
+  </section>
+
+  <section class="card">
+    <h2>Estado</h2>
+    <div class="stat"><span>Paso</span><span id="step"></span></div>
+    <div class="stat"><span>Puntuación</span><span id="score"></span></div>
+    <div class="stat"><span>Manzanas</span><span id="apples"></span></div>
+    <div class="stat"><span>Longitud</span><span id="length"></span></div>
+    <div class="outputs">
+      <h2 style="margin-top:14px">Salidas de la red</h2>
+      <div id="outputs"></div>
+      <div class="note">La acción elegida está resaltada. En un empate gana recto; si solo empatan izquierda y derecha, decide un sorteo.</div>
+    </div>
+    <div class="reason" id="reason"></div>
+  </section>
+</main>
+
+<script>
+const DATA = __DATA__;
+const ACTIONS = ["Izquierda", "Recto", "Derecha"];
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+const state = { individual: 0, game: 0, frame: 0, playing: false, timer: null };
+const $ = id => document.getElementById(id);
+
+function currentGame() { return DATA.individuals[state.individual].games[state.game]; }
+
+function describeNetwork() {
+  const layers = DATA.layers.map((size, i) => i === 0 ? size : `${size} ${DATA.activations[i - 1]}`);
+  return `Red ${layers.join(" → ")} (${DATA.parameters.toLocaleString("es")} parámetros) · ` +
+         `población de ${DATA.population} · semilla ${DATA.seed}`;
+}
+
+function renderIndividuals() {
+  $("individuals").innerHTML = DATA.individuals.map((ind, i) => `
+    <button class="row ${i === state.individual ? "selected" : ""}" data-i="${i}">
+      <span>#${ind.rank} · individuo ${ind.index}</span>
+      <span class="meta">${ind.fitness.toFixed(1)}</span>
+    </button>`).join("");
+  document.querySelectorAll(".row").forEach(row => row.onclick = () => selectIndividual(+row.dataset.i));
+}
+
+function renderGames() {
+  const games = DATA.individuals[state.individual].games;
+  $("games").innerHTML = games.map((g, i) =>
+    `<button class="${i === state.game ? "selected" : ""}" data-g="${i}">Partida ${i + 1} · ${g.score}</button>`
+  ).join("");
+  document.querySelectorAll(".games button").forEach(b => b.onclick = () => selectGame(+b.dataset.g));
+}
+
+function selectIndividual(i) { state.individual = i; state.game = 0; renderIndividuals(); loadGame(); }
+function selectGame(g) { state.game = g; loadGame(); }
+
+function loadGame() {
+  pause();
+  state.frame = 0;
+  renderGames();
+  $("timeline").max = currentGame().frames.length - 1;
+  $("reason").textContent = `Fin de la partida: ${currentGame().reason} · ${currentGame().frames.length - 1} pasos`;
+  draw();
+}
+
+function drawBoard(frame) {
+  const canvas = $("board"), ctx = canvas.getContext("2d");
+  const n = DATA.board, cell = canvas.width / n, pad = 2;
+  ctx.fillStyle = css("--surface"); ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
+  for (let k = 0; k <= n; k++) {
+    // La última línea se dibuja dentro del lienzo para que el borde se vea
+    const at = Math.min(k * cell + 0.5, canvas.width - 0.5);
+    ctx.beginPath(); ctx.moveTo(at, 0); ctx.lineTo(at, canvas.height); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, at); ctx.lineTo(canvas.width, at); ctx.stroke();
+  }
+  const square = (index, color) => {
+    const x = (index % n) * cell, y = Math.floor(index / n) * cell;
+    ctx.fillStyle = color; ctx.beginPath();
+    ctx.roundRect(x + pad, y + pad, cell - 2 * pad, cell - 2 * pad, 6); ctx.fill();
+  };
+  frame.body.forEach(index => square(index, css("--accent")));
+  square(frame.head, css("--head"));
+  if (frame.apple >= 0) {
+    const x = (frame.apple % n + 0.5) * cell, y = (Math.floor(frame.apple / n) + 0.5) * cell;
+    ctx.fillStyle = css("--apple"); ctx.beginPath(); ctx.arc(x, y, cell * 0.32, 0, 2 * Math.PI); ctx.fill();
+  }
+}
+
+function drawOutputs(frame) {
+  if (!frame.outputs) {
+    $("outputs").innerHTML = `<div class="note">Posición inicial: la red todavía no ha decidido.</div>`;
+    return;
+  }
+  const scale = Math.max(...frame.outputs.map(Math.abs), 1e-9);
+  $("outputs").innerHTML = frame.outputs.map((value, i) => {
+    const width = Math.abs(value) / scale * 50;
+    const left = value >= 0 ? 50 : 50 - width;
+    return `<div class="output ${i === frame.action ? "chosen" : ""}">
+      <span class="label">${ACTIONS[i]}</span>
+      <div class="bar"><div class="fill" style="left:${left}%;width:${width}%"></div><div class="zero"></div></div>
+      <span class="value">${value.toFixed(2)}</span></div>`;
+  }).join("");
+}
+
+function draw() {
+  const game = currentGame(), frame = game.frames[state.frame];
+  drawBoard(frame);
+  drawOutputs(frame);
+  $("step").textContent = `${state.frame} / ${game.frames.length - 1}`;
+  $("score").textContent = frame.score.toLocaleString("es");
+  $("apples").textContent = Math.floor(frame.score / 1000);
+  $("length").textContent = frame.body.length + 1;
+  $("timeline").value = state.frame;
+}
+
+function go(frame) {
+  const last = currentGame().frames.length - 1;
+  state.frame = Math.max(0, Math.min(last, frame));
+  draw();
+  if (state.frame === last) pause();
+}
+
+function play() {
+  if (state.frame === currentGame().frames.length - 1) state.frame = 0;
+  state.playing = true; $("play").textContent = "❚❚";
+  const tick = () => { go(state.frame + 1); if (state.playing) state.timer = setTimeout(tick, 1000 / +$("speed").value); };
+  tick();
+}
+function pause() { state.playing = false; clearTimeout(state.timer); $("play").textContent = "▶"; }
+
+$("play").onclick = () => state.playing ? pause() : play();
+$("back").onclick = () => { pause(); go(state.frame - 1); };
+$("forward").onclick = () => { pause(); go(state.frame + 1); };
+$("restart").onclick = () => { pause(); go(0); };
+$("timeline").oninput = e => { pause(); go(+e.target.value); };
+document.addEventListener("keydown", e => {
+  if (e.key === " ") { e.preventDefault(); $("play").click(); }
+  if (e.key === "ArrowLeft") $("back").click();
+  if (e.key === "ArrowRight") $("forward").click();
+});
+
+$("subtitle").textContent = describeNetwork();
+renderIndividuals();
+loadGame();
+</script>
+</body>
+</html>
