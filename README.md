@@ -20,6 +20,12 @@ observation, info = env.reset(seed=42)
 observation, reward, terminated, truncated, info = env.step(env.action_space.sample())
 ```
 
+## Evaluador de redes
+
+`snaketics.evaluator.evaluate_population` evalúa una población de redes
+neuronales jugando a Snake. Guía de uso para el algoritmo genético:
+[src/snaketics/evaluator/README.md](src/snaketics/evaluator/README.md).
+
 ## Pruebas
 
 ```powershell
