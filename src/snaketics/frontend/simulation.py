@@ -23,6 +23,7 @@ class Snapshot(NamedTuple):
     direction: tuple[int, int]
     apple: tuple[int, int] | None
     alive: bool
+    score: int = 0
 
 
 class Run:
@@ -40,7 +41,7 @@ class Run:
     def snapshot(self) -> Snapshot:
         apple = None if self.game.apple is None else tuple(map(int, self.game.apple))
         body = [(int(x), int(y)) for x, y in self.game.body]
-        return Snapshot(body, (int(self.game.dx), int(self.game.dy)), apple, self.alive)
+        return Snapshot(body, (int(self.game.dx), int(self.game.dy)), apple, self.alive, int(self.score))
 
     def step(self) -> None:
         self.previous = self.snapshot()
@@ -66,12 +67,24 @@ class Simulation:
                 networks[individual.architecture], _ = _build_network(_decode_architecture(individual.architecture))
             self.runs.append(Run(individual, game_seed, networks[individual.architecture]))
         self.steps = 0
+        self.history: list[list[Snapshot]] = [[run.snapshot() for run in self.runs]]
 
     @property
     def finished(self) -> bool:
         return not any(run.alive for run in self.runs)
 
+    @property
+    def last_frame(self) -> int:
+        return len(self.history) - 1
+
     def step(self) -> None:
         for run in self.runs:
             run.step()
         self.steps += 1
+        self.history.append([run.snapshot() for run in self.runs])
+
+    def frame(self, t: int) -> int:
+        t = max(0, t)
+        while t > self.last_frame and not self.finished:
+            self.step()
+        return min(t, self.last_frame)
