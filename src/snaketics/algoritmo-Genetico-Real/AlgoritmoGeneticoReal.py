@@ -20,7 +20,54 @@ def exploracion_explotacion_morfologico(g_i: float) -> float:
     else:
         return (d * (g_i - c)) / (1.0 - c)
 
+def seleccion_proporcional(poblacion: list[Individuo], tam: int = 4) -> list[Individuo]:
+    fitnessTotal = 0
+    for i in poblacion:
+         fitnessTotal += i.fitness
+    if (fitnessTotal == 0):
+        return random.choices(population=poblacion, k=tam)
+    probs = []
+    for i in range(len(poblacion)):
+        probs.append(poblacion[i].fitness / fitnessTotal)
+    
+    return random.choices(population=poblacion, weights=probs, k=tam)
 
+def seleccion_ruleta(poblacion: list[Individuo], tam: int = 4) -> list[Individuo]:
+    fitnessTotal = 0
+    for i in poblacion:
+         fitnessTotal += i.fitness
+    if (fitnessTotal == 0):
+        return random.choices(population=poblacion, k=tam)
+    sectors = []
+    cum = 0
+    for i in range(len(poblacion)):
+        cum += poblacion[i].fitness
+        sectors.append(cum / fitnessTotal)
+
+    marcadores = []
+    marcadores.append(random.random())
+    for i in range(1, tam):
+        marcadores.append((marcadores[0] + i/tam) % 1)
+
+    seleccionados = []
+    for i in range(len(marcadores)):
+        index = -1
+        for j in range(len(sectors)):
+            if (marcadores[i] < sectors[j]):
+                index = j
+                break
+        seleccionados.append(poblacion[index])
+
+    return seleccionados
+
+def seleccion_torneo(poblacion: list[Individuo], tam: int = 4, k: int = 3) -> list[Individuo]:
+    seleccionados = []
+    for _ in range(0, tam):
+        grupo = random.choices(population=poblacion, k=k)
+        seleccionados.append(max(grupo, key=lambda individuo: individuo.fitness))
+
+    return seleccionados
+     
 def cruce_morfologico(padres: list[Individuo]) -> tuple[Individuo, Individuo]:
     n = len(padres)
     if n % 2 == 0:
@@ -48,6 +95,19 @@ def cruce_morfologico(padres: list[Individuo]) -> tuple[Individuo, Individuo]:
         hijo2_genes.append(o_prima_i)
 
     return Individuo(hijo1_genes), Individuo(hijo2_genes)
+
+def mutacion(individuo: Individuo) -> Individuo:
+    if (len(individuo.genes) < 2):
+        return Individuo(list(individuo.genes))
+    gene_1 = random.randint(0, len(individuo.genes)-1)
+    gene_2 = gene_1
+    while (gene_2 == gene_1):
+        gene_2 = random.randint(0, len(individuo.genes)-1)
+
+    genes = list(individuo.genes)
+    genes[gene_1] = individuo.genes[gene_2]
+    genes[gene_2] = individuo.genes[gene_1]
+    return Individuo(genes)
 
 def reemplazo_elitista(poblacion_actual: list[Individuo], descendencia: list[Individuo], tam_elite: int = 4) -> list[Individuo]:
        poblacion_ordenada=sorted(poblacion_actual, key=lambda individuo: individuo.fitness, reverse=True)
