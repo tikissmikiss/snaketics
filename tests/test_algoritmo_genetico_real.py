@@ -36,11 +36,11 @@ MODULE_PATH = (
     Path(__file__).resolve().parents[1]
     / "src"
     / "snaketics"
-    / "algoritmo-Genetico-Real"
+    / "AlgoritmoGeneticoReal"
     / "AlgoritmoGeneticoReal.py"
 )
 
-_spec = importlib.util.spec_from_file_location("algoritmo_genetico_real", MODULE_PATH)
+_spec = importlib.util.spec_from_file_location("AlgoritmoGeneticoReal", MODULE_PATH)
 agr = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(agr)
 
