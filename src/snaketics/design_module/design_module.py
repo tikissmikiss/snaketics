@@ -6,7 +6,7 @@
 import random
 import copy
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable
 
 from .grammar_utils import (
     DerivationNode,
@@ -23,13 +23,6 @@ from .cache_utils import (
     save_fitness_cache,
     DEFAULT_CACHE_PATH,
 )
-
-# Real integration (uncomment when AlgoritmoGeneticoReal is available in the package):
-# from snaketics.AlgoritmoGeneticoReal.AlgoritmoGeneticoReal import entrenamiento_red_neuronal
-
-
-TARGET_HIDDEN_LAYERS: tuple[int, ...] = (128, 96, 64)
-MAX_FITNESS: float = 1000.0
 
 
 class ANSI:
@@ -49,50 +42,6 @@ class Individual:
         self.tree = tree
         self.fitness = fitness
         self.rng = rng if rng is not None else random.Random()
-
-    def evaluate_fitness(
-        self,
-        target_hidden: Sequence[int] = TARGET_HIDDEN_LAYERS,
-        max_fitness: float = MAX_FITNESS,
-        layer_count_weight: float = 0.5,
-    ) -> float:
-        """MOCK fitness: evaluates similarity to `target_hidden` layers.
-
-        Kept as a mock/testing helper for the design GA. Real architecture
-        evaluation is performed by DesignModule through the weight-search GA
-        (`entrenamiento_red_neuronal` / injected `fitness_evaluator`).
-        """
-        if not target_hidden:
-            raise ValueError("target_hidden must not be empty")
-        if max_fitness <= 0:
-            raise ValueError("max_fitness must be > 0")
-
-        current_hidden = self.tree.hidden_layers()
-        max_len = max(len(current_hidden), len(target_hidden))
-
-        neuron_penalty = 0.0
-        for i in range(max_len):
-            if i < len(current_hidden) and i < len(target_hidden):
-                target_n = target_hidden[i]
-                curr_n = current_hidden[i]
-                # Penalización proporcional al tamaño de la capa objetivo
-                neuron_penalty += abs(curr_n - target_n) / target_n
-            elif i < len(target_hidden):
-                # Falta una capa oculta prevista en la arquitectura objetivo
-                neuron_penalty += 1.0
-            else:
-                # Capa oculta extra respecto a la arquitectura objetivo
-                current_n = current_hidden[i]
-                ref_size = target_hidden[-1]
-                neuron_penalty += 0.5 + (current_n / ref_size)
-
-        # Penalización explícita por tener más o menos capas ocultas
-        layer_diff = abs(len(current_hidden) - len(target_hidden))
-        layer_penalty = layer_count_weight * layer_diff
-
-        total_penalty = neuron_penalty + layer_penalty
-        self.fitness = max_fitness / (1.0 + total_penalty)
-        return self.fitness
 
     def _codify(self) -> str:
         """Encodes hidden layers as 'R' + ('n' * neurons) per layer.
@@ -149,9 +98,9 @@ class DesignModule:
         self.cache_path = Path(cache_path)
         self.fitness_cache: dict[ArchitectureKey, float] = load_fitness_cache(self.cache_path)
 
-        # Real evaluator integration. When connected, the evaluator is expected to be
-        # entrenamiento_red_neuronal(arquitectura_str, capas, tam_poblacion, generacion_max, tam_elite)
-        # and return an object with a .fitness attribute (the best trained individual).
+        # Real evaluator integration. When connected, the evaluator is
+        # entrenamiento_red_neuronal(arquitectura_str, tam_poblacion=..., generacion_max=..., tam_elite=...)
+        # and returns an object with a `.fitness` attribute (the best trained individual).
         self.fitness_evaluator = fitness_evaluator
         self.weight_ga_pop_size = weight_ga_pop_size
         self.weight_ga_generations = weight_ga_generations
@@ -199,34 +148,27 @@ class DesignModule:
                 header=f"--- Población tras generación {gen + 1}/{iteration_n} ---",
             )
 
-    def _get_real_evaluator(self) -> Callable[..., Any] | None:
-        """Returns the real weight-GA evaluator when available.
+    def _get_real_evaluator(self) -> Callable[..., Any]:
+        """Returns the real weight-GA evaluator.
 
-        Real integration (uncomment when AlgoritmoGeneticoReal is available):
-            # from snaketics.AlgoritmoGeneticoReal.AlgoritmoGeneticoReal import entrenamiento_red_neuronal
-            # return entrenamiento_red_neuronal
+        The AlgoritmoGeneticoReal module lives in its own branch and will be
+        merged into develop alongside this module.
         """
-        # from snaketics.AlgoritmoGeneticoReal.AlgoritmoGeneticoReal import entrenamiento_red_neuronal
-        # return entrenamiento_red_neuronal
-        return None
+        from snaketics.AlgoritmoGeneticoReal.AlgoritmoGeneticoReal import (
+            entrenamiento_red_neuronal,
+        )
+
+        return entrenamiento_red_neuronal
 
     def _evaluate_architecture(self, ind: Individual) -> float:
-        """Evaluates an architecture.
+        """Evaluates an architecture using the real weight-search GA.
 
-        - If a real evaluator is available (injected or imported), uses it:
-            entrenamiento_red_neuronal(ind._codify(), ind.tree.to_layers(), ...)
-          and applies simplicity penalties (layers/neurons).
-        - Otherwise returns a random mock fitness (no penalties) so the GA loop
-          and tests can run before the real connection is wired.
+        Calls entrenamiento_red_neuronal(arquitectura_str, tam_poblacion=..., generacion_max=..., tam_elite=...)
+        and applies simplicity penalties (layers/neurons) to the returned best fitness.
         """
         evaluator = self.fitness_evaluator or self._get_real_evaluator()
-        if evaluator is None:
-            # MOCK (temporary): random fitness until real weight-GA is connected.
-            return self.rng.uniform(1000.0, 10000.0)
-
         best = evaluator(
             ind._codify(),
-            ind.tree.to_layers(),
             tam_poblacion=self.weight_ga_pop_size,
             generacion_max=self.weight_ga_generations,
             tam_elite=self.weight_ga_elite,
@@ -236,7 +178,11 @@ class DesignModule:
         # Light simplicity penalties (prefer smaller networks when performance is similar).
         n_hidden_layers = ind.tree.num_hidden_layers()
         n_hidden_neurons = sum(ind.tree.hidden_layers())
-        penalized = base_fitness - (self.layer_penalty * n_hidden_layers) - (self.neuron_penalty * n_hidden_neurons)
+        penalized = (
+            base_fitness
+            - (self.layer_penalty * n_hidden_layers)
+            - (self.neuron_penalty * n_hidden_neurons)
+        )
         return max(0.0, penalized)
 
     def _evaluate_population(self, population: list[Individual]) -> tuple[int, int]:
@@ -246,18 +192,13 @@ class DesignModule:
 
         cache_hits = 0
         new_evaluations = 0
-        cache_updated = False
-
-        using_real_evaluator = (self.fitness_evaluator or self._get_real_evaluator()) is not None
 
         for ind in population:
             if ind.fitness is not None:
                 continue
 
             arch_key: ArchitectureKey = tuple(ind.tree.hidden_layers())
-
-            # Cache only for deterministic mock/random-mock runs (not for real evaluator).
-            if not using_real_evaluator and arch_key in self.fitness_cache:
+            if arch_key in self.fitness_cache:
                 ind.fitness = self.fitness_cache[arch_key]
                 self._last_cache_hit_ids.add(id(ind))
                 cache_hits += 1
@@ -266,12 +207,9 @@ class DesignModule:
             ind.fitness = self._evaluate_architecture(ind)
             self._last_new_eval_ids.add(id(ind))
             new_evaluations += 1
+            self.fitness_cache[arch_key] = ind.fitness
 
-            if not using_real_evaluator:
-                self.fitness_cache[arch_key] = ind.fitness
-                cache_updated = True
-
-        if cache_updated:
+        if new_evaluations > 0:
             save_fitness_cache(self.fitness_cache, self.cache_path)
 
         return cache_hits, new_evaluations

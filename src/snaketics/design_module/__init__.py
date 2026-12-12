@@ -1,6 +1,6 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
-from .design_module import DesignModule, Individual, TARGET_HIDDEN_LAYERS, MAX_FITNESS
+from .design_module import DesignModule, Individual, ANSI
 from .grammar_utils import (
     NT,
     T,
@@ -16,8 +16,7 @@ from .cache_utils import load_fitness_cache, save_fitness_cache, DEFAULT_CACHE_P
 __all__ = [
     "DesignModule",
     "Individual",
-    "TARGET_HIDDEN_LAYERS",
-    "MAX_FITNESS",
+    "ANSI",
     "NT",
     "T",
     "DerivationNode",

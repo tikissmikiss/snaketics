@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import random
 import sys
@@ -35,21 +35,6 @@ def test_generate_tree_respects_grammar_structure() -> None:
     assert all(n % 8 == 0 for n in layers[1:-1])
 
 
-def test_individual_evaluate_fitness_prefers_target() -> None:
-    grammar = build_grammar(input_size=304, output_size=3, n_block_size=8)
-    rng = random.Random(1)
-
-    good = Individual(tree=generate_tree(grammar, max_depth=6, rng=rng), rng=rng)
-    target = tuple(good.tree.hidden_layers())
-    score_good = good.evaluate_fitness(target_hidden=target, max_fitness=1000.0)
-    assert score_good == 1000.0
-
-    other = Individual(tree=generate_tree(grammar, max_depth=6, rng=random.Random(2)), rng=rng)
-    score_other = other.evaluate_fitness(target_hidden=target, max_fitness=1000.0)
-    assert 0 < score_other <= 1000.0
-    assert score_other <= score_good
-
-
 def test_cache_roundtrip(tmp_path: Path) -> None:
     cache_path = tmp_path / "fitness_cache.json"
     cache = {(128, 96, 64): 999.5, (64,): 123.0}
@@ -82,7 +67,29 @@ def test_whigham_crossover_produces_valid_children() -> None:
 
 def test_design_module_genetic_loop_runs(tmp_path: Path) -> None:
     cache_path = tmp_path / "fitness_cache.json"
-    dm = DesignModule(pop_size=4, max_depth=5, rng=random.Random(22), cache_path=cache_path)
+
+    def fake_evaluator(arquitectura_str, tam_poblacion=20, generacion_max=15, tam_elite=4):
+        # deterministic fake "best individual" result
+        class Best:
+            fitness = 6000.0
+
+        # basic contract checks
+        assert arquitectura_str.startswith("R")
+        assert tam_poblacion >= 1
+        assert generacion_max >= 1
+        assert tam_elite >= 0
+        return Best()
+
+    dm = DesignModule(
+        pop_size=4,
+        max_depth=5,
+        rng=random.Random(22),
+        cache_path=cache_path,
+        fitness_evaluator=fake_evaluator,
+        weight_ga_pop_size=5,
+        weight_ga_generations=2,
+        weight_ga_elite=1,
+    )
 
     assert len(dm.population) == 4
     assert all(ind.fitness is None for ind in dm.population)
@@ -105,7 +112,6 @@ def test_individual_codify_helpers() -> None:
     assert ind._codify() == "".join("R" + ("n" * n) for n in hidden)
     # Convention example
     ind2 = Individual(tree=generate_tree(grammar, max_depth=6, rng=random.Random(1)))
-    # Build an explicit check on the representation contract
     expected = "".join("R" + "n" * n for n in ind2._codify_alt())
     assert ind2._codify() == expected
 
@@ -121,11 +127,10 @@ def test_real_evaluator_integration_and_penalties() -> None:
         def __init__(self, fitness: float) -> None:
             self.fitness = fitness
 
-    def fake_evaluator(arquitectura_str, capas, tam_poblacion, generacion_max, tam_elite):
+    def fake_evaluator(arquitectura_str, tam_poblacion=20, generacion_max=15, tam_elite=4):
         calls.append(
             {
                 "arquitectura_str": arquitectura_str,
-                "capas": capas,
                 "tam_poblacion": tam_poblacion,
                 "generacion_max": generacion_max,
                 "tam_elite": tam_elite,
@@ -148,32 +153,11 @@ def test_real_evaluator_integration_and_penalties() -> None:
 
     assert len(calls) == 1
     assert calls[0]["arquitectura_str"] == ind._codify()
-    assert calls[0]["capas"] == ind.tree.to_layers()
-    assert calls[0]["capas"][0] == 304 and calls[0]["capas"][-1] == 3
+    # new contract: no capas argument
+    assert "capas" not in calls[0]
     assert calls[0]["tam_poblacion"] == 7
     assert calls[0]["generacion_max"] == 3
     assert calls[0]["tam_elite"] == 2
 
     expected = 6000.0 - (50.0 * len(hidden)) - (0.5 * sum(hidden))
     assert fitness == max(0.0, expected)
-
-
-def test_mock_evaluation_without_real_evaluator() -> None:
-    cache_path = None
-    dm = DesignModule(pop_size=4, max_depth=5, rng=random.Random(22), cache_path=":memory:") if False else None
-    # direct call: no injected evaluator, no real import -> random mock in [1000, 10000]
-    grammar = build_grammar(input_size=304, output_size=3, n_block_size=8)
-    ind = Individual(tree=generate_tree(grammar, max_depth=5, rng=random.Random(3)))
-    dm2 = DesignModule.__new__(DesignModule)
-    dm2.rng = random.Random(123)
-    dm2.fitness_evaluator = None
-    dm2.weight_ga_pop_size = 20
-    dm2.weight_ga_generations = 15
-    dm2.weight_ga_elite = 4
-    dm2.layer_penalty = 50.0
-    dm2.neuron_penalty = 0.5
-    dm2.fitness_cache = {}
-    dm2.cache_path = Path("unused.json")
-    # _get_real_evaluator returns None (commented import)
-    value = dm2._evaluate_architecture(ind)
-    assert 1000.0 <= value <= 10000.0
