@@ -1,25 +1,29 @@
 import random
 import math
+import re
 import numpy as np
-from snaketics.evaluator import evaluate_population
+from snaketics.evaluator import evaluate_population, parameter_count
 
 class Individuo:
     def __init__(self, genes):
          self.genes=genes
          self.fitness = 0.0
 
-def generar_poblacion_inicial(tam_poblacion: int, capas: list[int],) -> list[Individuo]: #Los pesos se generan mediante Lecun normal, y los sesgos se inicializan a 0.0
-    poblacion = []
-    for _ in range(tam_poblacion):
-        genes = []
-        for i in range(len(capas) - 1):
-            entradas = capas[i]
-            salidas = capas[i + 1]
-            alfa = 1.0 / math.sqrt(entradas)
-            genes.extend(random.gauss(0.0, alfa) for _ in range(entradas * salidas))
-            genes.extend([0.0] * salidas)
-        poblacion.append(Individuo(genes))
-    return poblacion
+def generar_poblacion_inicial(tam_poblacion: int, arquitectura_str: str) -> list[Individuo]: #Los pesos se generan mediante Lecun normal, y los sesgos se inicializan a 0.0
+        tam_individuo = parameter_count(arquitectura_str)
+        ocultas = [len(bloque) for bloque in re.findall(r"n+", arquitectura_str)]
+        capas = [304] + ocultas + [3]
+        poblacion = []
+        for _ in range(tam_poblacion):
+            genes = []
+            for i in range(len(capas) - 1):
+                entradas, salidas = capas[i], capas[i + 1]
+                alfa = 1.0 / math.sqrt(entradas)
+                genes.extend(random.gauss(0.0, alfa) for _ in range(entradas * salidas))
+                genes.extend([0.0] * salidas)
+            assert len(genes) == tam_individuo, "Las capas no cuadran con parameter_count"
+            poblacion.append(Individuo(genes))
+        return poblacion
 
 def exploracion_explotacion_morfologico(g_i: float) -> float: # Función de exploración y explotación morfológica 
     a = -0.001
@@ -91,13 +95,10 @@ def mutacion_por_modificacion(individuo: Individuo) -> Individuo: # Función de 
     return Individuo(genes)
 
 def reemplazo_elitista(poblacion_actual: list[Individuo], descendencia: list[Individuo], tam_elite: int = 4) -> list[Individuo]: # Función de reemplazo elitista
-       poblacion_ordenada=sorted(poblacion_actual, key=lambda individuo: individuo.fitness, reverse=True)
-       poblacion_elite=poblacion_ordenada[:tam_elite]
-        
-       espacio_restante= len(poblacion_actual) - len(poblacion_elite)
-       nueva_poblacion= poblacion_elite + descendencia[:espacio_restante]
-
-       return nueva_poblacion
+       elite = sorted(poblacion_actual, key=lambda ind: ind.fitness, reverse=True)[:tam_elite]
+       mejores_hijos = sorted(descendencia, key=lambda ind: ind.fitness, reverse=True)
+       espacio_restante = len(poblacion_actual) - len(elite)
+       return elite + mejores_hijos[:espacio_restante]
 
 def condicion_de_parada(generacion_actual: int, generacion_max: int): # Función de condición de parada para el bucle principal del algoritmo genético
         if generacion_actual>= generacion_max:
@@ -106,14 +107,15 @@ def condicion_de_parada(generacion_actual: int, generacion_max: int): # Función
         return False
 
 "----------------------- BUCLE PRINCIPAL -----------------------"
-def entrenamiento_red_neuronal(arquitectura_str: str, capas: list[int], tam_poblacion: int = 20, 
+def entrenamiento_red_neuronal(arquitectura_str: str, tam_poblacion: int = 20, 
                                generacion_max: int = 15, tam_elite: int = 4, ) -> Individuo: # Función principal del algoritmo genético para entrenar una red neuronal
-    poblacion = generar_poblacion_inicial(tam_poblacion, capas)
+    
+    poblacion = generar_poblacion_inicial(tam_poblacion, arquitectura_str)
 
     scores = evaluate_population(
         arquitectura_str,
         np.array([ind.genes for ind in poblacion], dtype=np.float32),
-        seed=None,
+        seed=0,
     )
     for ind, score in zip(poblacion, scores):
         ind.fitness = float(score)
@@ -137,7 +139,7 @@ def entrenamiento_red_neuronal(arquitectura_str: str, capas: list[int], tam_pobl
         scores_desc = evaluate_population(
             arquitectura_str,
             np.array([ind.genes for ind in descendencia], dtype=np.float32),
-            seed=None,
+            seed=0,
         )
         for ind, score in zip(descendencia, scores_desc):
             ind.fitness = float(score)
