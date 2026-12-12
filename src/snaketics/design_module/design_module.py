@@ -92,7 +92,7 @@ class DesignModule:
         self.grammar: Grammar = build_grammar(
             input_size=304,
             output_size=3,
-            n_block_size=8,
+            n_block_size=32,
         )
 
         self.cache_path = Path(cache_path)
@@ -263,10 +263,16 @@ class DesignModule:
         pop_size: int,
         max_depth: int,
     ) -> list[Individual]:
-        return [
-            Individual(tree=generate_tree(grammar, max_depth=max_depth, rng=self.rng))
-            for _ in range(pop_size)
-        ]
+        individuals = []
+        codifications = []
+        while(len(individuals) < pop_size):
+            individual = Individual(tree=generate_tree(grammar, max_depth=max_depth, rng=self.rng))
+            if (individual._codify() not in codifications):
+                individuals.append(individual)
+                codifications.append(individual._codify())
+        for i in individuals:
+            print("- ", i._codify_alt())
+        return individuals
 
     def _whigham_crossover(
         self,

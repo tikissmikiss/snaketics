@@ -3,6 +3,7 @@ import math
 import re
 import numpy as np
 from snaketics.evaluator import evaluate_population, parameter_count
+from snaketics.evaluator.evaluator import DEFAULT_GAMES
 
 class Individuo:
     def __init__(self, genes):
@@ -108,13 +109,16 @@ def condicion_de_parada(generacion_actual: int, generacion_max: int): # Función
 
 "----------------------- BUCLE PRINCIPAL -----------------------"
 def entrenamiento_red_neuronal(arquitectura_str: str, tam_poblacion: int = 20, 
-                               generacion_max: int = 15, tam_elite: int = 4, ) -> Individuo: # Función principal del algoritmo genético para entrenar una red neuronal
+                               generacion_max: int = 15, tam_elite: int = 4,
+                               games: int = DEFAULT_GAMES) -> Individuo: # Función principal del algoritmo genético para entrenar una red neuronal
+                               # games: partidas que juega cada individuo en cada evaluación
     
     poblacion = generar_poblacion_inicial(tam_poblacion, arquitectura_str)
 
     scores = evaluate_population(
         arquitectura_str,
         np.array([ind.genes for ind in poblacion], dtype=np.float32),
+        games=games,
         seed=0,
     )
     for ind, score in zip(poblacion, scores):
@@ -139,6 +143,7 @@ def entrenamiento_red_neuronal(arquitectura_str: str, tam_poblacion: int = 20,
         scores_desc = evaluate_population(
             arquitectura_str,
             np.array([ind.genes for ind in descendencia], dtype=np.float32),
+            games=games,
             seed=0,
         )
         for ind, score in zip(descendencia, scores_desc):
@@ -150,6 +155,7 @@ def entrenamiento_red_neuronal(arquitectura_str: str, tam_poblacion: int = 20,
     scores_finales = evaluate_population(
         arquitectura_str,
         np.array([ind.genes for ind in poblacion], dtype=np.float32),
+        games=games,
         seed=None,
     )
     for ind, score in zip(poblacion, scores_finales):
