@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+.venv/
+venv/
+.env
+
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Repeticiones generadas por scripts/watch_networks.py
+watch_networks.html
