@@ -2,6 +2,10 @@
 
 Lo usa scripts/run.py con --trainer ppo. Adaptado del antiguo scripts/train_rl.py.
 
+    from snaketics.ppo import PPOSettings, entrenamiento_ppo
+    resultado = entrenamiento_ppo("R" + "n" * 256, PPOSettings(total_steps=1_500_000))
+    resultado.genes, resultado.fitness
+
 - La política es exactamente la red que construye el evaluador
   (`_build_network`): sus 3 salidas son los logits de izquierda, recto y
   derecha. Al jugar con el evaluador o en el frontend se elige su argmax, así

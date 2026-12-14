@@ -28,7 +28,7 @@ Uso (desde la raíz del repositorio):
     python scripts/run.py --trainer ppo --population 4 --generations 1 --ppo-steps 50000
     python scripts/run.py --help
 
-Con --trainer ppo, cada arquitectura se entrena con PPO (scripts/ppo.py) en
+Con --trainer ppo, cada arquitectura se entrena con PPO (snaketics.ppo) en
 lugar de con el genético real; las opciones del genético de pesos se ignoran.
 El score de una arquitectura es el de su mejor instantánea de PPO, evaluada
 con el mismo evaluador y --games partidas.
@@ -52,7 +52,7 @@ from snaketics.evaluator import evaluate_population, parameter_count, shutdown
 from snaketics.evaluator.evaluator import DEFAULT_GAMES
 from snaketics.frontend.backend_data import HYBRID_DIRECTORY, HYBRID_INDEX
 
-from ppo import PPOSettings, entrenamiento_ppo   # scripts/ppo.py
+from snaketics.ppo import PPOSettings, entrenamiento_ppo
 
 CSV_COLUMNS = ["forma_corta", "parametros", "score", "fichero", "arquitectura"]
 CACHE_FILE = "fitness_cache.json"
