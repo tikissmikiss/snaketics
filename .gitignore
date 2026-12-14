@@ -16,5 +16,5 @@ htmlcov/
 watch_networks.html
 
 # Pesos generados por los scripts de entrenamiento (evolve_*, train_rl)
-*.npy
+# *.npy
 hybrid_architectures/
