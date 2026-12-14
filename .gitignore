@@ -14,7 +14,3 @@ htmlcov/
 
 # Repeticiones generadas por scripts/watch_networks.py
 watch_networks.html
-
-# Pesos generados por los scripts de entrenamiento (evolve_*, train_rl)
-*.npy
-hybrid_architectures/
